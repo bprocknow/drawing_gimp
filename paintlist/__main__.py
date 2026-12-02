@@ -29,11 +29,18 @@ def main():
     parser.add_argument("--style", choices=THICKNESS, default="standard")
     parser.add_argument("--colors-only", action="store_true", help="Show the image colors without canvas sizing.")
     parser.add_argument("--swatches", metavar="NEW.png", help="Save a side-by-side PNG color chart.")
+    parser.add_argument("--tui", action="store_true", help="Explore pixel colors and paint mixing recipes.")
     args = parser.parse_args()
+    if args.tui and (args.image == "catalog" or args.colors_only or args.swatches or args.canvas):
+        parser.error("--tui takes an image without report options.")
     if args.image == "catalog":
         show_catalog()
         return
     try:
+        if args.tui:
+            from .picker import run_picker
+            run_picker(args.image)
+            return
         labs, weights, coverage = image_colors(args.image)
         usage, matches = fit_palette(labs, weights)
         groups = color_range(labs, weights, matches)
