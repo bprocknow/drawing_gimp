@@ -40,6 +40,14 @@ class PaintListTests(unittest.TestCase):
         self.assertAlmostEqual(usage[2], 0.01)
         self.assertEqual(np.count_nonzero(usage), 2)
 
+    def test_full_resolution_accent(self):
+        image = Image.new("RGB", (1438, 1000), PAINTS[0].rgb)
+        image.putpixel((1437, 999), PAINTS[3].rgb)
+        labs, weights, coverage = analyze(image)
+        self.assertEqual(coverage, 1)
+        usage = recommend(labs, weights)
+        self.assertAlmostEqual(usage[3], 1 / (1438 * 1000), places=12)
+
     def test_alpha(self):
         image = Image.new("RGBA", (10, 1))
         with self.assertRaisesRegex(ValueError, "transparent"):

@@ -1,3 +1,5 @@
+from pathlib import Path
+import tempfile
 import unittest
 
 import numpy as np
@@ -35,13 +37,15 @@ class PickerTests(unittest.IsolatedAsyncioTestCase):
         image = Image.new("RGBA", (10, 10), PAINTS[0].rgb)
         image.putpixel((9, 9), (0, 0, 0, 0))
         usage = np.eye(len(PAINTS))[0]
-        app = Picker(image, RecipeFitter(usage))
+        with_cache = tempfile.TemporaryDirectory()
+        self.addCleanup(with_cache.cleanup)
+        app = Picker(image, RecipeFitter(usage), Path(with_cache.name) / "recipes.db")
         async with app.run_test() as pilot:
             await pilot.press("plus", "right", "down", "z")
             self.assertEqual((app.x, app.y, app.side, app.zoom), (1, 1, 2, 2))
             await pilot.resize_terminal(90, 30)
             left, top, w, h, cols, rows = app.query_one(Preview).geometry()
-            await pilot.click(Preview, offset=(cols * 2 - 1, rows - 1))
+            await pilot.click(Preview, offset=(cols - 1, rows - 1))
             self.assertEqual(app.x, min(8, left + (2 * cols - 1) * w // (2 * cols)))
             app.select(9, 9, 2)
             self.assertEqual((app.x, app.y), (8, 8))

@@ -16,6 +16,10 @@ class Recipe:
     difference: float
 
 
+class FitCancelled(Exception):
+    """The picker moved to a different target during optimization."""
+
+
 class RecipeFitter:
     def __init__(self, usage):
         self.palette = np.flatnonzero(usage > 0)
@@ -24,7 +28,17 @@ class RecipeFitter:
         self.seeds = shares[valid][:, self.palette]
         self.labs = labs[valid]
 
-    def fit(self, target):
+    def quick(self, target):
+        lab = rgb2lab(np.asarray(target) / 255)
+        errors = deltaE_ciede2000(self.labs, lab[None, :])
+        index = errors.argmin()
+        parts = self.seeds[index]
+        shares = np.zeros((1, len(PAINTS)))
+        shares[0, self.palette] = parts
+        rgb = tuple(np.rint(mix_rgb(shares)[0] * 255).astype(int))
+        return Recipe(np.rint(parts * 1000).astype(int), rgb, float(errors[index]))
+
+    def fit(self, target, cancelled=None):
         lab = rgb2lab(np.asarray(target) / 255)
         order = np.argsort(deltaE_ciede2000(self.labs, lab[None, :]), kind="stable")
         best = None
@@ -35,6 +49,8 @@ class RecipeFitter:
             return mix_rgb(shares)[0]
 
         def error(parts):
+            if cancelled is not None and cancelled():
+                raise FitCancelled()
             return float(deltaE_ciede2000(rgb2lab(predict(parts)), lab))
 
         def consider(parts):
