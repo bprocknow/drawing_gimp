@@ -13,8 +13,7 @@ THICKNESS = {"thin": 0.1, "standard": 0.2, "thick": 0.5}
 ALLOWANCE = 0.20
 
 
-def image_colors(path):
-    """Summarize every visible pixel in bounded, population-weighted Lab bins."""
+def load_image(path):
     with Image.open(path) as image:
         if image.format != "PNG" or getattr(image, "n_frames", 1) != 1:
             raise ValueError("Choose a single-frame PNG image.")
@@ -36,6 +35,14 @@ def image_colors(path):
             rgb.putalpha(rgba.getchannel("A"))
             rgba = rgb
 
+    return rgba
+
+
+def image_colors(path):
+    return summarize(load_image(path))
+
+
+def summarize(rgba):
     # 12-unit Lab cells; accumulate actual centroids rather than bin centers.
     counts = np.zeros(10 * 24 * 24)
     sums = np.zeros((len(counts), 3))
@@ -70,6 +77,10 @@ def mixture_library():
                 row[list(indices)] = np.diff((0, *cuts, 8)) / 8
                 rows.append(row)
     shares = np.array(rows)
+    return shares, rgb2lab(mix_rgb(shares))
+
+
+def mix_rgb(shares):
     # Interpolate optical densities (three-channel subtractive approximation).
     # Anchor white mixes at the published tint, assuming equal paint volumes.
     pure = np.log((np.array([p.rgb for p in PAINTS]) + 1) / 256)
@@ -80,7 +91,7 @@ def mixture_library():
     correction = tints[1:] - (pure[1:] + pure[0]) / 2
     density = shares @ pure + 2 * np.minimum(white, 1 - white) * (relative @ correction)
     rgb = np.clip((256 * np.exp(density) - 1) / 255, 0, 1)
-    return shares, rgb2lab(rgb)
+    return rgb
 
 
 def fit_palette(labs, weights):

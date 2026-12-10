@@ -3,12 +3,16 @@
 From the project directory, use Python 3.11 or newer.
 
 ```sh
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m paintlist chicago_monet/image_v1_from_xcf.png --canvas 20x14 --unit in --style standard
-python -m paintlist catalog
+python -m venv venv
+./venv/bin/pip install .
+./venv/bin/paintlist chicago_monet/image_v1_from_xcf.png --tui
+./venv/bin/paintlist chicago_monet/image_v1_from_xcf.png --canvas 20x14 --unit in --style standard
+./venv/bin/paintlist catalog
 ```
+
+In the TUI, click the image or use the arrow keys to move by one source pixel. Press `+` or `-` to change the sample from one pixel to a 2×2, 3×3, or larger square. Press `z` to zoom in around the selection, `x` to zoom out, and `q` to quit.
+
+**Target average** shows the mean sRGB color of the painted pixels in the square, with partial transparency composited over white. **Predicted mix** shows the result of the displayed recipe using only paints from this image’s shopping list. Measure the percentages by volume. For a 10 mL batch, for example, 25% means 2.5 mL. Smaller ΔE00 means a closer modeled match. “Exact modeled match” means the two swatches have identical 8-bit RGB values. Physical paint can differ from the prediction.
 
 Supply the dimensions of the area receiving the image. A path alone prompts for dimensions in inches. Use `--unit cm` for centimeters. Paint volume assumes one layer at 0.1 mm (thin), 0.2 mm (standard), or 0.5 mm (thick), plus 20% for handling. Edit the defaults in `paintlist/analysis.py` to reflect your practice. Transparent areas are skipped. Partially transparent pixels count as painted area at their color over white.
 
