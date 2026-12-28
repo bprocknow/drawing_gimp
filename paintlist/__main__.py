@@ -9,7 +9,7 @@ from .colors import color_range, save_swatches, show_colors
 from .catalog import MANUFACTURER, PAINTS, TUBES, show_catalog
 
 
-def dimensions(value):
+def dimensions(value, name="canvas"):
     parts = re.split(r"\s*[x×]\s*", value.lower().strip())
     if len(parts) == 2:
         try:
@@ -18,20 +18,38 @@ def dimensions(value):
                 return width, height
         except ValueError:
             pass
-    raise ValueError("Enter positive canvas dimensions such as 20x14.")
+    raise ValueError(f"Enter positive {name} dimensions such as {'1x1' if name == 'grid' else '20x14'}.")
 
 
 def main():
     parser = argparse.ArgumentParser(description="Estimate a shopping list of artist oil paints from a PNG.")
     parser.add_argument("image", help="PNG path, or 'catalog' to inspect the paints")
     parser.add_argument("--canvas", metavar="WIDTHxHEIGHT")
-    parser.add_argument("--unit", choices=["in", "cm"], default="in")
+    parser.add_argument("--unit", choices=["in", "inch", "cm"], default="in",
+                        help="Units for canvas size and grid spacing (default: inches).")
+    parser.add_argument("--grid", metavar="WIDTHxHEIGHT",
+                        help="Overlay a grid in --tui --plan with --canvas. Use 1x1 for one-unit squares.")
     parser.add_argument("--style", choices=THICKNESS, default="standard")
     parser.add_argument("--colors-only", action="store_true", help="Show the image colors without canvas sizing.")
     parser.add_argument("--swatches", metavar="NEW.png", help="Save a side-by-side PNG color chart.")
     parser.add_argument("--tui", action="store_true", help="Explore pixel colors and paint mixing recipes.")
+    parser.add_argument("--plan", action="store_true",
+                        help="Guide --tui through numbered shades. Add --canvas for paint volumes.")
+    parser.add_argument("--renderer", choices=("auto", "compact", "graphics"),
+                        help="Auto detects Kitty or Sixel graphics, including over SSH.")
+    parser.add_argument("--precompute", action="store_true",
+                        help="Cache every visible color recipe in the background during --tui.")
     args = parser.parse_args()
-    if args.tui and (args.image == "catalog" or args.colors_only or args.swatches or args.canvas):
+    if args.unit == "inch":
+        args.unit = "in"
+    if args.grid is not None and (not args.plan or not args.tui or args.canvas is None):
+        parser.error("--grid requires --tui --plan and --canvas WIDTHxHEIGHT")
+    if (args.renderer or args.precompute) and not args.tui:
+        parser.error("--renderer and --precompute require --tui")
+    if args.plan and not args.tui:
+        parser.error("--plan requires --tui")
+    if args.tui and (args.image == "catalog" or args.colors_only or args.swatches
+                     or (args.canvas is not None and not args.plan)):
         parser.error("--tui takes an image without report options.")
     if args.image == "catalog":
         show_catalog()
@@ -39,7 +57,15 @@ def main():
     try:
         if args.tui:
             from .picker import run_picker
-            run_picker(args.image)
+            plan = None
+            if args.plan:
+                from .plan import Canvas
+                size = dimensions(args.canvas) if args.canvas is not None else None
+                grid = dimensions(args.grid, "grid") if args.grid is not None else None
+                plan = Canvas(size, args.unit, args.style, grid)
+                if not 0 < plan.total(1) < math.inf:
+                    raise ValueError("Canvas dimensions exceed the supported range.")
+            run_picker(args.image, args.renderer or "auto", args.precompute, plan=plan)
             return
         labs, weights, coverage = image_colors(args.image)
         usage, matches = fit_palette(labs, weights)

@@ -42,20 +42,27 @@ def image_colors(path):
     return summarize(load_image(path))
 
 
-def summarize(rgba):
+def summarize(rgba, *, labels=None):
+    """Optionally fill a signed image-sized array with Lab cell IDs (-1 for transparent)."""
     # 12-unit Lab cells; accumulate actual centroids rather than bin centers.
     counts = np.zeros(10 * 24 * 24)
     sums = np.zeros((len(counts), 3))
     for y in range(0, rgba.height, 64):
         tile = rgba.crop((0, y, rgba.width, min(y + 64, rgba.height)))
         pixels = np.asarray(tile).reshape(-1, 4)
-        pixels = pixels[pixels[:, 3] > 0] / 255
+        visible = pixels[:, 3] > 0
+        if labels is not None:
+            region = labels[y:y + tile.height].reshape(-1)
+            region.fill(-1)
+        pixels = pixels[visible] / 255
         if not len(pixels):
             continue
         alpha = pixels[:, 3:]
         labs = rgb2lab(pixels[:, :3] * alpha + (1 - alpha))
         cells = np.floor((labs + [0, 132, 132]) / 12).astype(int)
         keys = np.ravel_multi_index(cells.T, (10, 24, 24))
+        if labels is not None:
+            region[visible] = keys
         counts += np.bincount(keys, minlength=len(counts))
         for channel in range(3):
             sums[:, channel] += np.bincount(keys, weights=labs[:, channel], minlength=len(counts))
@@ -80,16 +87,18 @@ def mixture_library():
     return shares, rgb2lab(mix_rgb(shares))
 
 
+PURE = np.log((np.array([p.rgb for p in PAINTS]) + 1) / 256)
+TINTS = np.log((np.array([p.tint or p.rgb for p in PAINTS]) + 1) / 256)
+CORRECTION = TINTS[1:] - (PURE[1:] + PURE[0]) / 2
+
+
 def mix_rgb(shares):
     # Interpolate optical densities (three-channel subtractive approximation).
     # Anchor white mixes at the published tint, assuming equal paint volumes.
-    pure = np.log((np.array([p.rgb for p in PAINTS]) + 1) / 256)
-    tints = np.log((np.array([p.tint or p.rgb for p in PAINTS]) + 1) / 256)
     white = shares[:, [PAINTS.index(WHITE)]]
     chromatic = shares[:, 1:]
     relative = chromatic / np.where(white == 1, 1, 1 - white)
-    correction = tints[1:] - (pure[1:] + pure[0]) / 2
-    density = shares @ pure + 2 * np.minimum(white, 1 - white) * (relative @ correction)
+    density = shares @ PURE + 2 * np.minimum(white, 1 - white) * (relative @ CORRECTION)
     rgb = np.clip((256 * np.exp(density) - 1) / 255, 0, 1)
     return rgb
 

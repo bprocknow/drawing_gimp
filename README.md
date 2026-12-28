@@ -6,15 +6,96 @@ From the project directory, use Python 3.11 or newer.
 python -m venv venv
 ./venv/bin/pip install .
 ./venv/bin/paintlist chicago_monet/image_v1.png --tui
+./venv/bin/paintlist chicago_monet/image_v1.png --tui --plan --canvas 24x18 --unit in
+./venv/bin/paintlist --canvas 24x18 --unit inch --grid 1x1 --tui --plan chicago_monet/image_v2.png
 ./venv/bin/paintlist chicago_monet/image_v1.png --canvas 20x14 --unit in --style standard
 ./venv/bin/paintlist catalog
 ```
 
-The shopping list analyzes every visible pixel at the PNG’s original resolution. The TUI renders a fitted bitmap on terminals supporting Kitty graphics or Sixel, and two vertically stacked colors per character cell on text-only terminals. Zoom reveals finer detail. Both individual pixels and square samples come directly from the source image.
+## Painting one numbered shade at a time
 
-In the TUI, click the image or use the arrow keys to move by one source pixel. Press `+` or `-` to change the sample from one pixel to a 2×2, 3×3, or larger square. Press `z` to zoom in around the selection, `x` to zoom out, and `q` to quit.
+Run `--tui --plan` with a PNG. Add `--canvas 24x18 --unit in` for milliliters or omit the canvas to work in 100 relative parts for the whole painting. The default `--style standard` uses a 0.2 mm layer and includes 20% for handling. Use `thin` or `thick` to change the layer estimate.
 
-**Target average** shows the mean sRGB color of the painted pixels in the square, with partial transparency composited over white. On a new target, **Quick mix** shows the closest recipe in the palette’s mixture library. After you pause for 150 ms, paintlist refines that recipe in the background. Finished recipes are cached by target RGB, palette, and paint model in `$XDG_CACHE_HOME/paintlist/recipes.sqlite3` (default `~/.cache/paintlist/recipes.sqlite3`). Revisiting a color can reuse its recipe across pixels, sample sizes, images, and sessions. For squares of 64×64 or larger, the picker builds an in-memory index in the background when it fits within 128 MiB.
+Add `--grid WIDTHxHEIGHT` to draw a grid over the preview. Spacing uses the same units as `--canvas` (inches by default, `--unit inch` or `--unit in`, or centimeters with `--unit cm`). On a 24 × 18 inch canvas, `--grid 1x1` gives 24 columns and 18 rows. Use `--grid 0.5x1` for half-inch widths and one-inch heights. Lines stay anchored to the top-left of the image as you zoom and pan. Zoom in if lines are too close together to display.
+
+The guide sorts the existing Lab shade groups by area, largest first. Each painted pixel belongs to exactly one numbered shade, including small details. Gold marks show everywhere to apply the current shade. Zoom in to see individual spots. Press Space to compare with the original.
+
+1. **Prepare** the whole batch using the listed ingredients. Each percentage is a share of this batch. Small amounts may round to less than 0.01 mL, so use the percentages for proportions.
+2. **Save** the indicated reserve in a container marked with the color ID, such as `C001`. The arrows show how much goes to each later shade. The guide calculates reserves backward through the full sequence before displaying the first recipe.
+3. **Paint now** with the rest. Press Enter when finished. Later recipes refer to stored containers by ID. A recipe uses one earlier mix when it can supply at least 10% of the batch while preserving the modeled tube proportions.
+
+For example, the Chicago PNG on a 24 × 18 inch canvas at standard thickness has 157 steps. Prepare about 6.25 mL of C001, set aside 1.83 mL for C006 and paint with 4.42 mL. The painting takes about 66.9 mL in total. Adding all the “Prepare” amounts would count reused paint more than once.
+
+| Key | Action |
+| --- | --- |
+| Enter | Record the displayed recipe as used, mark the step complete and advance |
+| `p` / `n` | Browse backward or forward without changing completion |
+| `u` | Reopen the current step and reverse its inventory entry |
+| `g` | Type a step number and press Enter to jump |
+| `l` / `i` | View the shade list or estimated stored mixes and their upcoming uses |
+| Esc | Close a list or cancel a jump |
+| `b` | Switch between using a stored mix and mixing entirely from tubes |
+| Space / `c` | Toggle highlighting or show completed areas |
+| Click / arrows | Choose where to zoom or move the cursor |
+| `z` / `x` / `0` | Zoom in, zoom out or fit the whole image |
+| Page Up / Page Down | Scroll the sidebar |
+| `r` / `q` | Redraw or quit |
+
+If a stored color is unavailable, press `b` before completing the step. The planned batch sizes stay fixed and the inventory leaves the unused reserve in stock. Inventory estimates assume the planned amounts and cannot account for spills or drying. To change a completed step's recorded recipe, reopen it first.
+
+Progress saves automatically under `$XDG_STATE_HOME/paintlist/plans` (default `~/.local/state/paintlist/plans`). Reopen the same PNG with the same canvas size and style to resume. The plan uses decoded image content, so moving the file preserves progress. Recipe caches can be cleared separately.
+
+## Painting with the interactive picker
+
+Click the PNG or use the arrow keys to select a source pixel. Press `h` to pin the color before mixing paint. Gold marks show where you can use that color, even when you move the cursor or zoom. Press `0` to see the entire composition. The sidebar keeps the pinned recipe and reports the matching pixel count and percentage of the painted area.
+
+| Key | Action |
+| --- | --- |
+| Click or arrows | Select a point or move one original pixel |
+| `+` / `-` | Enlarge or shrink the square sample |
+| `z` / `x` | Zoom in or out |
+| `v` | View the selection at 1:1 source pixel scale |
+| `0` | Fit the entire image |
+| `h` | Pin the current PNG sample or replace the previous pin |
+| `[` / `]` | Narrow or widen the tolerance by one ΔE00 unit |
+| `e` | Toggle exact RGB matching |
+| `m` | Switch the reference between the pinned sample and its predicted paint mix |
+| Space | Map the current PNG sample. Press again on the same color to exit |
+| Esc | Exit map mode and clear the pin |
+| `r` | Redraw the current view without changing the sample or zoom |
+| `q` | Quit |
+
+Space maps only the current sample. Selecting a different color clears this map. Press Space again to map the new color. To keep a color mapped while inspecting other pixels, use `h`. Space on a different sample replaces the held color. Esc always clears the map and the pin without changing your selection, sample size or zoom.
+
+Letter shortcuts work in either case. If there is no active map, `e`, `m`, `[` and `]` start a map of the current painted sample. Only `h` keeps it pinned when you select a different color. If no pixels match, the picture stays visible and the sidebar suggests increasing the tolerance.
+
+The initial tolerance is ΔE00 ≤ 2. Start there and widen it until the highlighted areas include the shades you would paint together. The map compares individual source pixels with the pinned reference, even when you sampled a square. A square average can have zero exact matches. Zoomed-out marks can represent a single matching pixel, so zoom in to see their actual extent. Coverage is always calculated at the original resolution.
+
+**Image resolution.** The picker detects Kitty or Sixel graphics both locally and over SSH. The sidebar identifies the active renderer. The picker opens with the entire PNG fitted to the preview. Select an area and press `z` to zoom in around it. Press `x` to zoom out or `0` to fit the full picture again.
+
+In **Sixel** mode, gold arrows above the picture and along its left edge mark the sampled columns and rows. Follow them to their intersection. The guides move independently of the image so changing the sample size does not overwrite terminal graphics. Press `r` to restore the picture if your terminal clears it.
+
+Inside **tmux**, the picker sends each Sixel preview as one complete image. It fits a palette of up to 256 colors to the visible image. If the result exceeds the default 1 MiB buffer, it can reduce the palette and detail. Sampling and recipes still use the original PNG. On Mintty, the picker restores the cached preview after a pause in clicking to repair lost rows. Use `--renderer compact` to avoid graphics transfers on slow SSH connections.
+
+If the sidebar says **Text**, the terminal did not report graphics support or you selected `--renderer compact`. Text mode can display two vertically stacked colors per character cell. For high-resolution graphics over SSH, the terminal on the client must support and report Kitty graphics or Sixel. Sampling, recipe fitting and highlighting always use original PNG pixels regardless of the view or background work.
+
+## Performance and cache
+
+You can navigate during initial palette analysis. **Target average** shows mean sRGB over the painted pixels, with partial transparency composited over white. **Quick mix** gives a mixture-library estimate while you navigate. The picker looks up saved results and refines new targets in the background after a 35 ms pause.
+
+The solver works backward from log RGB to paint proportions. It evaluates candidate combinations together, using linear interpolation for pure paints and white-rich tints, and a small batched numerical solve for intermediate tints. It scores rounded recipes with CIEDE2000 and tries additional paint transfers for larger errors. It is an approximate search. Different mixtures can give nearly identical digital colors.
+
+Image indexes and palettes are saved by decoded image content in `$XDG_CACHE_HOME/paintlist/images`. Recipes are shared by target RGB, palette, catalog and solver version in `$XDG_CACHE_HOME/paintlist/recipes.sqlite3`. The default cache root is `~/.cache`. The new solver uses a separate recipe version. To reclaim space, close paintlist and remove the unwanted cache files. The optional in-memory index for large square averages is limited to 128 MiB.
+
+For a long painting session you can also prepare every distinct visible RGB in the background. This uses up to four additional processes and more disk space. It skips saved colors, so you can quit and resume with the same command. Ordinary selection works without waiting for this step.
+
+```sh
+./venv/bin/paintlist chicago_monet/image_v1.png --tui --precompute
+```
+
+Run `./venv/bin/python -m tests.benchmark_picker` to measure the solver, map, cache and preview on the Chicago PNG. These timings exclude network and terminal output.
+
+## Interpreting recipes and the shopping list
 
 **Predicted mix** shows the result of the displayed recipe using only paints from this image’s shopping list. Measure the percentages by volume. For a 10 mL batch, for example, 25% means 2.5 mL. Smaller ΔE00 means a closer modeled match. “Exact modeled match” means the two swatches have identical 8-bit RGB values. Physical paint can differ from the prediction.
 
