@@ -18,6 +18,8 @@ Run `--tui --plan` with a PNG. Add `--canvas 24x18 --unit in` for milliliters or
 
 Add `--grid WIDTHxHEIGHT` to draw a grid over the preview. Spacing uses the same units as `--canvas` (inches by default, `--unit inch` or `--unit in`, or centimeters with `--unit cm`). On a 24 × 18 inch canvas, `--grid 1x1` gives 24 columns and 18 rows. Use `--grid 0.5x1` for half-inch widths and one-inch heights. Lines stay anchored to the top-left of the image as you zoom and pan. Zoom in if lines are too close together to display.
 
+With `--canvas`, hover over the image to see the pointer position at the top of the sidebar. For example, `X 6.25   Y 3.50 in` means 6.25 inches from the left and 3.50 inches down from the top of the full canvas. The readout works with or without a grid. The desktop preview uses the mouse position on the high-resolution image. The terminal uses the center of the character cell, so zoom in for finer measurements.
+
 The guide sorts the existing Lab shade groups by area, largest first. Each painted pixel belongs to exactly one numbered shade, including small details. Gold marks show everywhere to apply the current shade. Zoom in to see individual spots. Press Space to compare with the original.
 
 1. **Prepare** the whole batch using the listed ingredients. Each percentage is a share of this batch. Small amounts may round to less than 0.01 mL, so use the percentages for proportions.
@@ -73,11 +75,15 @@ The initial tolerance is ΔE00 ≤ 2. Start there and widen it until the highlig
 
 **Image resolution.** The picker detects Kitty or Sixel graphics both locally and over SSH. The sidebar identifies the active renderer. The picker opens with the entire PNG fitted to the preview. Select an area and press `z` to zoom in around it. Press `x` to zoom out or `0` to fit the full picture again.
 
+On a local desktop where the terminal cannot show graphics, the picker and painting guide automatically open a resizable **Desktop** preview using Python's Tkinter. Its title shows the rendered pixel dimensions. The terminal shows a thumbnail of the same crop. Click in either view to select a point, use the same keyboard shortcuts in either window, or press `v` for one source pixel per desktop pixel. Closing the preview keeps the terminal session running. Use `--renderer compact` to stay in text mode from the start.
+
+In `--plan` mode the desktop window has its own sidebar beside the image. Canvas coordinates stay visible above the scrollable recipe, shade list or inventory. Use the buttons below the recipe to zoom, toggle highlighting, navigate steps or mark a step done. Both windows share the same progress.
+
 In **Sixel** mode, gold arrows above the picture and along its left edge mark the sampled columns and rows. Follow them to their intersection. The guides move independently of the image so changing the sample size does not overwrite terminal graphics. Press `r` to restore the picture if your terminal clears it.
 
 Inside **tmux**, the picker sends each Sixel preview as one complete image. It fits a palette of up to 256 colors to the visible image. If the result exceeds the default 1 MiB buffer, it can reduce the palette and detail. Sampling and recipes still use the original PNG. On Mintty, the picker restores the cached preview after a pause in clicking to repair lost rows. Use `--renderer compact` to avoid graphics transfers on slow SSH connections.
 
-If the sidebar says **Text**, the terminal did not report graphics support or you selected `--renderer compact`. Text mode can display two vertically stacked colors per character cell. For high-resolution graphics over SSH, the terminal on the client must support and report Kitty graphics or Sixel. Sampling, recipe fitting and highlighting always use original PNG pixels regardless of the view or background work.
+**Text** mode displays two vertically stacked colors per character cell. It remains available when Tkinter or the display is unavailable. The desktop window is disabled over SSH and inside tmux or screen. For high-resolution graphics in those sessions, the terminal must report Kitty graphics or Sixel. Sampling, recipe fitting and highlighting always use original PNG pixels.
 
 ## Performance and cache
 

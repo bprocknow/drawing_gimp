@@ -36,7 +36,8 @@ def main():
     parser.add_argument("--plan", action="store_true",
                         help="Guide --tui through numbered shades. Add --canvas for paint volumes.")
     parser.add_argument("--renderer", choices=("auto", "compact", "graphics"),
-                        help="Auto detects Kitty or Sixel graphics, including over SSH.")
+                        help="Prefer Kitty or Sixel, then a local desktop preview if available. "
+                             "Use compact for text only.")
     parser.add_argument("--precompute", action="store_true",
                         help="Cache every visible color recipe in the background during --tui.")
     args = parser.parse_args()

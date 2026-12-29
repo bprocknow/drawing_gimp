@@ -3,6 +3,7 @@ import io
 import os
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +13,7 @@ from PIL import Image
 from paintlist.__main__ import main
 from paintlist.analysis import mix_rgb, volume
 from paintlist.catalog import PAINTS
+from paintlist.desktop import DesktopPreview
 from paintlist.guide import Guide
 from paintlist.plan import Canvas, Progress, additions, analyze, plan_steps
 from paintlist.preview import Preview, SixelCanvas
@@ -161,6 +163,111 @@ class GuideTests(unittest.IsolatedAsyncioTestCase):
         fit.fit = unittest.mock.Mock(side_effect=recipes())
         return Guide(sample_image(), fit, self.cache, low_bandwidth=compact, canvas=Canvas((24, 18)))
 
+    async def test_desktop_grid_and_highlights(self):
+        from textual_image.renderable import HalfcellImage
+
+        image = Image.new("RGBA", (480, 360), "red")
+        window = unittest.mock.Mock(size=(320, 240))
+        with (patch("textual_image.renderable.Image", HalfcellImage),
+              patch("paintlist.preview.open_preview", return_value=window)):
+            app = Guide(image, fitter(), self.cache, canvas=Canvas((24, 18), grid=(1, 1)))
+            async with app.run_test() as pilot:
+                await app.workers.wait_for_complete()
+                # Startup schedules a separate worker for the first shade.
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                frame = window.show.call_args.args[0]
+                self.assertEqual(frame.size, (320, 240))
+                self.assertEqual(frame.getpixel((0, 0)), (255, 210, 32))
+                preview = app.query_one(Preview)
+                window.x, window.y = 0, 0
+                window.photo.width.return_value, window.photo.height.return_value = frame.size
+                preview.track(100, 50, desktop=True)
+                self.assertEqual(app.query_one("#coordinates").content, "X 7.54   Y 3.79 in")
+                window.sidebar.update.assert_called_with("coordinates", "X 7.54   Y 3.79 in")
+                window.update_title.assert_called_with("X 7.54   Y 3.79 in")
+                self.assertEqual((app.x, app.y), (0, 0))
+                await pilot.press("space")
+                await app.workers.wait_for_complete()
+                frame = window.show.call_args.args[0]
+                self.assertEqual(frame.getpixel((0, 0)), (255, 0, 0))
+                lines = np.any(np.asarray(frame)[0] != (255, 0, 0), axis=1)
+                np.testing.assert_array_equal(np.flatnonzero(lines), np.rint(np.arange(1, 24) * 320 / 24))
+            window.close.assert_called_once()
+
+    async def test_desktop_sidebar(self):
+        from textual_image.renderable import HalfcellImage
+
+        try:
+            import tkinter as tk
+            from PIL import _imagingtk
+        except ImportError:
+            self.skipTest("Tk image support unavailable")
+        try:
+            root = tk.Tk()
+        except tk.TclError:
+            self.skipTest("No local display")
+        root.withdraw()
+        with (patch("textual_image.renderable.Image", HalfcellImage),
+              patch("paintlist.preview.open_preview", lambda preview: DesktopPreview(preview, root))):
+            app = self.guide(False)
+            async with app.run_test() as pilot:
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+                window = app.query_one(Preview).window
+                sidebar = window.sidebar
+                self.assertIn("C001", sidebar.info.get("1.0", "end"))
+                self.assertEqual(sidebar.labels["view"]["text"], "Desktop · Fit")
+                window.motion(SimpleNamespace(x=window.x + 5, y=window.y + 5))
+                coordinates = sidebar.labels["coordinates"]
+                self.assertEqual(coordinates["text"], app.query_one("#coordinates").content)
+                self.assertNotIn("—", coordinates["text"])
+                window.leave(None)
+                self.assertEqual(coordinates["text"], "X —   Y — in")
+
+                def buttons(parent):
+                    for child in parent.winfo_children():
+                        if isinstance(child, tk.Button):
+                            yield child["text"], child
+                        yield from buttons(child)
+
+                controls = dict(buttons(root))
+                controls["Next"].invoke()
+                await pilot.pause()
+                self.assertEqual(app.step.number, 2)
+                self.assertIn("C002", sidebar.info.get("1.0", "end"))
+                controls["Highlight"].invoke()
+                await pilot.pause()
+                self.assertEqual(sidebar.labels["message"]["text"], "Highlight off")
+                await pilot.press("l")
+                self.assertIn("All shades", sidebar.info.get("1.0", "end"))
+                app.query_one(Preview).close_window()
+                await pilot.press("escape", "p")
+                self.assertEqual(app.step.number, 1)
+                self.assertIn("C001", app.query_one("#info").content)
+
+    async def test_canvas_hover_and_zoom(self):
+        image = Image.new("RGBA", (240, 180), "red")
+        app = Guide(image, fitter(), self.cache, low_bandwidth=True, canvas=Canvas((32, 24), "cm"))
+        async with app.run_test(size=(120, 48)) as pilot:
+            await app.workers.wait_for_complete()
+            await pilot.pause()
+            preview = app.query_one(Preview)
+            label = app.query_one("#coordinates")
+            frame = preview.base_frame
+            await pilot.hover(Preview, offset=(60, 27))
+            self.assertEqual(label.content, "X 24.20   Y 22.00 cm")
+            self.assertEqual((app.x, app.y), (0, 0))
+            self.assertIs(preview.base_frame, frame)
+            await pilot.hover(Preview, offset=(60, 31))  # Below the fitted image.
+            self.assertEqual(label.content, "X —   Y — cm")
+            await pilot.click(Preview, offset=(60, 27))
+            await pilot.press("z")
+            await app.workers.wait_for_complete()
+            self.assertEqual(label.content, "X 28.10   Y 17.00 cm")
+            await pilot.hover("#view")
+            self.assertEqual(label.content, "X —   Y — cm")
+
     async def test_one_inch_grid(self):
         image = Image.new("RGBA", (240, 180), "red")
         app = Guide(image, fitter(), self.cache, low_bandwidth=True, canvas=Canvas((24, 18), grid=(1, 1)))
@@ -222,3 +329,7 @@ class GuideTests(unittest.IsolatedAsyncioTestCase):
                     view = app.query_one(Preview)
                     self.assertEqual(view.backend, name)
                     np.testing.assert_equal(view.displayed_mask, app.labels == 2)
+                    # The last Sixel row covers only the last two pixels of the frame.
+                    await pilot.hover("#bitmap", offset=(0, view.viewport[5] - 1))
+                    expected = "X 0.30   Y 17.00 in" if view.sixel else "X 0.29   Y 13.50 in"
+                    self.assertEqual(app.query_one("#coordinates").content, expected)

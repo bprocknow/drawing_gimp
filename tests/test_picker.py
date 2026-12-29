@@ -1,13 +1,15 @@
 from pathlib import Path
 import tempfile
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 from PIL import Image
 
 from paintlist.analysis import mix_rgb
 from paintlist.catalog import PAINTS
+from paintlist.desktop import DesktopPreview, open_preview
 from paintlist.picker import Picker, Preview, sample
 from paintlist.recipe import RecipeFitter
 from paintlist.preview import RowGuide, SixelCanvas
@@ -16,6 +18,60 @@ from paintlist.sixel import encode_view
 
 
 class PickerTests(unittest.IsolatedAsyncioTestCase):
+    def test_no_desktop_over_ssh_or_in_multiplexer(self):
+        preview = Mock()
+        preview.app.is_headless = False
+        for name in ("SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", "TMUX", "STY"):
+            with self.subTest(name=name), patch.dict("os.environ", {name: "test", "DISPLAY": ":0"}, clear=True):
+                self.assertIsNone(open_preview(preview))
+
+    async def test_desktop_fit_and_navigation(self):
+        from textual_image.renderable import HalfcellImage
+
+        image = Image.new("RGBA", (900, 600), "navy")
+        image.putpixel((450, 300), (255, 0, 0, 255))
+        window = Mock(size=(600, 480))
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch("textual_image.renderable.Image", HalfcellImage),
+              patch("paintlist.preview.open_preview", return_value=window)):
+            app = Picker(image, RecipeFitter(np.eye(len(PAINTS))[0]), Path(tmp) / "db")
+            async with app.run_test(size=(100, 32)) as pilot:
+                preview = app.query_one(Preview)
+                await app.workers.wait_for_complete()
+                self.assertEqual(preview.view_label, "Desktop · Fit")
+                self.assertEqual(preview.viewport[:4], (0, 0, *image.size))
+                self.assertEqual(window.show.call_args.args[0].size, (600, 400))
+                self.assertEqual(preview.base_frame.size, (66, 44))
+                window.size = (750, 600)
+                preview.request_update()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                self.assertEqual(window.show.call_args.args[0].size, (750, 500))
+                window.preview = preview
+                window.x, window.y = 0, 50
+                window.photo.width.return_value = 750
+                window.photo.height.return_value = 500
+                DesktopPreview.click(window, SimpleNamespace(x=375, y=10))
+                self.assertEqual((app.x, app.y), (0, 0))
+                DesktopPreview.click(window, SimpleNamespace(x=375, y=300))
+                self.assertEqual((app.x, app.y), (450, 300))
+                self.assertEqual(app.target, (255, 0, 0))
+                await pilot.press("v")
+                await app.workers.wait_for_complete()
+                frame = window.show.call_args.args[0]
+                self.assertEqual(preview.viewport[:4], (75, 0, 750, 600))
+                self.assertEqual(frame.size, (750, 600))
+                self.assertEqual(frame.getpixel((375, 300)), app.target)
+                await pilot.press("0", "e")
+                await app.workers.wait_for_complete()
+                self.assertEqual(window.show.call_args.args[0].getpixel((375, 250)), (255, 210, 32))
+                preview.close_window()
+                await pilot.pause()
+                await app.workers.wait_for_complete()
+                self.assertEqual(preview.view_label, "Text · Fit")
+                self.assertEqual(app.target, (255, 0, 0))
+            window.close.assert_called_once()
+
     def test_average(self):
         image = Image.new("RGBA", (3, 3), "red")
         image.putpixel((0, 0), (0, 0, 0, 0))

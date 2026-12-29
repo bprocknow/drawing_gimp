@@ -24,9 +24,20 @@ def percent(value):
     return f"{value * 100:.4f}".rstrip("0").rstrip(".") + "%"
 
 
+class GuideField(Static):
+    """Send the same guide updates to the terminal and the optional desktop sidebar."""
+
+    def update(self, content="", **kwargs):
+        super().update(content, **kwargs)
+        window = self.app.preview.window
+        if window:
+            window.sidebar.update(self.id, content)
+
+
 class Guide(ImageApp):
     CSS = ImageApp.CSS + """
     VerticalScroll { min-width: 39; }
+    #coordinates { dock: top; height: 1; color: #40beff; }
     #warning { color: $warning; }
     #message { color: $warning; height: auto; }
     """
@@ -54,17 +65,34 @@ class Guide(ImageApp):
         self.base = False
 
     def compose(self):
+        self.preview = Preview(guide=True, on_position=self.show_position if self.canvas.size else None)
         with Horizontal():
-            yield Preview()
+            yield self.preview
             with VerticalScroll(can_focus=False):
-                yield Static(id="view")
-                yield Static(id="status")
-                yield Static(id="warning", markup=False)
-                yield Static(id="info")
-        yield Static(id="message", markup=False)
+                if self.canvas.size:
+                    yield GuideField(self.position_text(None), id="coordinates", markup=False)
+                yield GuideField(id="view")
+                yield GuideField(id="status")
+                yield GuideField(id="warning", markup=False)
+                yield GuideField(id="info")
+        yield GuideField(id="message", markup=False)
         yield Static("P/N back/next   Enter done   U undo   G go to   B base/mix   L list   I stock\n"
                      "Space mark   C completed   PgUp/Dn scroll   Z/X zoom   0 fit   R redraw   Q quit",
                      markup=False, id="help")
+
+    def position_text(self, point):
+        if point is None:
+            return f"X —   Y — {self.canvas.unit}"
+        x, y = point
+        width, height = self.canvas.size
+        return f"X {x / self.image.width * width:.2f}   Y {y / self.image.height * height:.2f} {self.canvas.unit}"
+
+    def show_position(self, point):
+        text = self.position_text(point)
+        label = self.query_one("#coordinates")
+        if label.content != text:
+            label.update(text, layout=False)
+        return text
 
     def select(self, x, y, side):
         self.x = max(0, min(x, self.image.width - 1))
@@ -198,6 +226,8 @@ class Guide(ImageApp):
     def action_page(self, direction):
         scroll = self.query_one(VerticalScroll)
         scroll.scroll_relative(y=direction * max(1, scroll.size.height - 1), animate=False)
+        if self.preview.window:
+            self.preview.window.sidebar.info.yview_scroll(direction, "pages")
 
     def action_reset_zoom(self):
         if self.jump is not None:
@@ -274,6 +304,7 @@ class Guide(ImageApp):
             self.base = number in progress.base
             try:
                 progress.save(self.path)
+                self.query_one("#warning").update("")
                 self.query_one("#warning").display = False
             except OSError:
                 self.query_one("#warning").display = True
