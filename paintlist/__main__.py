@@ -4,7 +4,7 @@ import re
 
 from PIL import Image, ImageCms
 
-from .analysis import ALLOWANCE, THICKNESS, image_colors, fit_palette, tubes, volume
+from .analysis import ALLOWANCE, THICKNESS, image_colors, fit_palette, load_image, tubes, volume
 from .colors import color_range, save_swatches, show_colors
 from .catalog import MANUFACTURER, PAINTS, TUBES, show_catalog
 
@@ -40,6 +40,9 @@ def main():
                              "Use compact for text only.")
     parser.add_argument("--precompute", action="store_true",
                         help="Cache every visible color recipe in the background during --tui.")
+    parser.add_argument("--reset-cache", action="store_true",
+                        help="Remove the saved recipes and analysis for this image, then exit. "
+                             "Painting progress is kept.")
     args = parser.parse_args()
     if args.unit == "inch":
         args.unit = "in"
@@ -52,10 +55,20 @@ def main():
     if args.tui and (args.image == "catalog" or args.colors_only or args.swatches
                      or (args.canvas is not None and not args.plan)):
         parser.error("--tui takes an image without report options.")
+    if args.reset_cache and (args.image == "catalog" or args.tui or args.colors_only or args.swatches
+                             or args.canvas is not None):
+        parser.error("--reset-cache takes only an image.")
     if args.image == "catalog":
         show_catalog()
         return
     try:
+        if args.reset_cache:
+            from .cache import cache_root
+            from .reset import reset_cache
+            recipes, analyses = reset_cache(load_image(args.image), cache_root())
+            print(f"{args.image}: removed {recipes:,} saved recipe{'' if recipes == 1 else 's'} "
+                  f"and {analyses} image {'analysis' if analyses == 1 else 'analyses'}. Painting progress was kept.")
+            return
         if args.tui:
             from .picker import run_picker
             plan = None

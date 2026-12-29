@@ -85,7 +85,7 @@ class ColorIndex:
 
 def prepare(image, root):
     """Cache image analysis by decoded content, palette and analysis version."""
-    digest = hashlib.sha256(repr((1, image.size, PAINTS)).encode())
+    digest = hashlib.sha256(repr((2, image.size, PAINTS)).encode())
     for y in range(0, image.height, 128):
         digest.update(image.crop((0, y, image.width, min(image.height, y + 128))).tobytes())
     path = root / (digest.hexdigest() + ".npz")

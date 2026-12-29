@@ -20,7 +20,7 @@ def cache_root():
 class RecipeCache:
     def __init__(self, palette, path=None):
         # Bump the version for changes to fitting, mixing, or rounding.
-        signature = [2, [astuple(p) for p in PAINTS], list(map(int, palette))]
+        signature = [3, [astuple(p) for p in PAINTS], list(map(int, palette))]
         self.namespace = hashlib.sha256(json.dumps(signature).encode()).hexdigest()
         self.size = len(palette)
         self.memory = OrderedDict()

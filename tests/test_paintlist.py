@@ -3,11 +3,12 @@ import unittest
 
 import numpy as np
 from PIL import Image
-from skimage.color import rgb2lab
+from skimage.color import deltaE_ciede2000, rgb2lab
 
-from paintlist.analysis import image_colors, recommend, tubes, volume
+from paintlist.analysis import image_colors, mix_rgb, recommend, tubes, volume
 from paintlist.colors import color_range
 from paintlist.catalog import PAINTS
+from paintlist.recipe import RecipeFitter
 
 
 def analyze(image):
@@ -30,6 +31,39 @@ class PaintListTests(unittest.TestCase):
         usage = recommend(labs, weights)
         self.assertGreater(usage[0], 0)
         self.assertGreater(usage[PAINTS.index(blue)], 0)
+
+    def test_mixing_matches_swatches(self):
+        eye = np.eye(len(PAINTS))
+        for i, paint in enumerate(PAINTS):
+            np.testing.assert_equal(np.rint(mix_rgb(eye[[i]])[0] * 255), paint.rgb)
+            if paint.tint:
+                tint = eye[[0]] * (1 - paint.tint_share) + eye[[i]] * paint.tint_share
+                error = deltaE_ciede2000(rgb2lab(mix_rgb(tint)[0]), rgb2lab(np.array(paint.tint) / 255))
+                # Hansa Yellow photographs brighter than the white it is mixed with.
+                self.assertLess(error, 6 if paint.card == "HYL" else 0.5, paint.name)
+
+    def test_black_is_strong(self):
+        cards = [p.card for p in PAINTS]
+        for other in ("TW", "HYL", "YO"):
+            lightness = []
+            for black in (0, 0.05, 0.1, 0.25, 0.5):
+                shares = np.zeros((1, len(PAINTS)))
+                shares[0, [cards.index(other), cards.index("CHB")]] = 1 - black, black
+                lightness.append(rgb2lab(mix_rgb(shares))[0, 0])
+            self.assertTrue((np.diff(lightness) < 0).all())
+            # The first 5% must darken at least twice as much as an even blend.
+            self.assertGreater(lightness[0] - lightness[1], 0.2 * (lightness[0] - lightness[-1]))
+
+    def test_muted_yellow_needs_little_black(self):
+        # The second shade in chicago_monet/image_v2.png once asked for 26% black.
+        target = (166, 165, 129)
+        cards = [p.card for p in PAINTS]
+        old = np.zeros((1, len(PAINTS)))
+        old[0, [cards.index(c) for c in ("TW", "HYL", "BU", "PG", "CHB")]] = 0.5, 0.198, 0.033, 0.009, 0.26
+        self.assertLess(rgb2lab(mix_rgb(old))[0, 0], rgb2lab(np.array(target) / 255)[0] - 15)
+        recipe = RecipeFitter(np.ones(len(PAINTS))).fit(target)
+        self.assertLess(recipe.difference, 0.5)
+        self.assertLess(recipe.tenths[cards.index("CHB")], 100)
 
     def test_area_weighting(self):
         image = Image.new("RGB", (100, 1), PAINTS[3].rgb)

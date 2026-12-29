@@ -73,8 +73,47 @@ def summarize(rgba, *, labels=None):
     return sums[used] / counts[used, None], counts[used] / total, total / (rgba.width * rgba.height)
 
 
+def ks_ratio(rgb):
+    """Kubelka-Munk K/S of an opaque film, per linear-light sRGB channel."""
+    # A quarter of an 8-bit step keeps black finite and still rounds to zero.
+    value = np.maximum(rgb, 0.25) / 255
+    light = np.where(value <= 0.04045, value / 12.92, ((value + 0.055) / 1.055) ** 2.4)
+    return (1 - light) ** 2 / (2 * light)
+
+
+def paint_constants():
+    """Absorption K and scattering S per volume of paint, relative to white's S of 1.
+
+    A pure swatch fixes K/S. A tint with a known share of white separates the two.
+    """
+    pure = ks_ratio(np.array([p.rgb for p in PAINTS]))
+    tint = ks_ratio(np.array([p.tint or p.rgb for p in PAINTS]))
+    white = pure[PAINTS.index(WHITE)]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        scattering = (tint - white) / (PARTS[:, None] * (pure - tint))
+    # Some yellow swatches photograph brighter than white, which has no physical
+    # solution. No paint here scatters more than titanium white.
+    scattering = np.where(scattering > 0, scattering, 1).clip(0.001, 1)
+    return pure * scattering, scattering
+
+
+# Volume of each paint per volume of white in its tint swatch.
+PARTS = np.array([1 if p is WHITE else p.tint_share / (1 - p.tint_share) for p in PAINTS])
+ABSORPTION, SCATTERING = paint_constants()
+
+
+def mix_rgb(shares):
+    """Two-constant Kubelka-Munk: K and S add by volume, unlike the colors themselves."""
+    ratio = (shares @ ABSORPTION) / (shares @ SCATTERING)
+    light = 1 + ratio - np.sqrt(ratio * (ratio + 2))
+    rgb = np.where(light <= 0.0031308, 12.92 * light, 1.055 * light ** (1 / 2.4) - 0.055)
+    return np.clip(rgb, 0, 1)
+
+
 def mixture_library():
-    # Eighth-volume steps. Pure colors come first to resolve equal-error ties.
+    # Eighth steps of tinting strength, converted to volume. Even volume steps
+    # would skip most useful mixes with black, umber and the phthalos.
+    # Pure colors come first to resolve equal-error ties.
     n = len(PAINTS)
     rows = list(np.eye(n))
     for size in (2, 3):
@@ -83,24 +122,9 @@ def mixture_library():
                 row = np.zeros(n)
                 row[list(indices)] = np.diff((0, *cuts, 8)) / 8
                 rows.append(row)
-    shares = np.array(rows)
+    shares = np.array(rows) * PARTS
+    shares /= shares.sum(axis=1, keepdims=True)
     return shares, rgb2lab(mix_rgb(shares))
-
-
-PURE = np.log((np.array([p.rgb for p in PAINTS]) + 1) / 256)
-TINTS = np.log((np.array([p.tint or p.rgb for p in PAINTS]) + 1) / 256)
-CORRECTION = TINTS[1:] - (PURE[1:] + PURE[0]) / 2
-
-
-def mix_rgb(shares):
-    # Interpolate optical densities (three-channel subtractive approximation).
-    # Anchor white mixes at the published tint, assuming equal paint volumes.
-    white = shares[:, [PAINTS.index(WHITE)]]
-    chromatic = shares[:, 1:]
-    relative = chromatic / np.where(white == 1, 1, 1 - white)
-    density = shares @ PURE + 2 * np.minimum(white, 1 - white) * (relative @ CORRECTION)
-    rgb = np.clip((256 * np.exp(density) - 1) / 255, 0, 1)
-    return rgb
 
 
 def fit_palette(labs, weights):
