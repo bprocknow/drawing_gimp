@@ -64,7 +64,7 @@ class IndexTests(unittest.TestCase):
         mask[-1, -1] = True
         small = np.array(project(mask, (7, 3)))
         self.assertTrue(small[-1, -1])
-        self.assertEqual(small.sum(), 1)
+        self.assertEqual(np.count_nonzero(small), 1)
         frames = Frames(Image.new("RGBA", (303, 101), "white"))
         box = (300, 98, 3, 3)
         base = frames.render(box, (9, 9), None)

@@ -28,7 +28,7 @@ def main():
     parser.add_argument("--unit", choices=["in", "inch", "cm"], default="in",
                         help="Units for canvas size and grid spacing (default: inches).")
     parser.add_argument("--grid", metavar="WIDTHxHEIGHT",
-                        help="Overlay a grid in --tui --plan with --canvas. Use 1x1 for one-unit squares.")
+                        help="Overlay a grid in --tui with --canvas. Use 1x1 for one-unit squares.")
     parser.add_argument("--style", choices=THICKNESS, default="standard")
     parser.add_argument("--colors-only", action="store_true", help="Show the image colors without canvas sizing.")
     parser.add_argument("--swatches", metavar="NEW.png", help="Save a side-by-side PNG color chart.")
@@ -46,14 +46,13 @@ def main():
     args = parser.parse_args()
     if args.unit == "inch":
         args.unit = "in"
-    if args.grid is not None and (not args.plan or not args.tui or args.canvas is None):
-        parser.error("--grid requires --tui --plan and --canvas WIDTHxHEIGHT")
+    if args.grid is not None and (not args.tui or args.canvas is None):
+        parser.error("--grid requires --tui and --canvas WIDTHxHEIGHT")
     if (args.renderer or args.precompute) and not args.tui:
         parser.error("--renderer and --precompute require --tui")
     if args.plan and not args.tui:
         parser.error("--plan requires --tui")
-    if args.tui and (args.image == "catalog" or args.colors_only or args.swatches
-                     or (args.canvas is not None and not args.plan)):
+    if args.tui and (args.image == "catalog" or args.colors_only or args.swatches):
         parser.error("--tui takes an image without report options.")
     if args.reset_cache and (args.image == "catalog" or args.tui or args.colors_only or args.swatches
                              or args.canvas is not None):
@@ -71,15 +70,13 @@ def main():
             return
         if args.tui:
             from .picker import run_picker
-            plan = None
-            if args.plan:
-                from .plan import Canvas
-                size = dimensions(args.canvas) if args.canvas is not None else None
-                grid = dimensions(args.grid, "grid") if args.grid is not None else None
-                plan = Canvas(size, args.unit, args.style, grid)
-                if not 0 < plan.total(1) < math.inf:
-                    raise ValueError("Canvas dimensions exceed the supported range.")
-            run_picker(args.image, args.renderer or "auto", args.precompute, plan=plan)
+            from .plan import Canvas
+            size = dimensions(args.canvas) if args.canvas is not None else None
+            grid = dimensions(args.grid, "grid") if args.grid is not None else None
+            canvas = Canvas(size, args.unit, args.style, grid)
+            if not 0 < canvas.total(1) < math.inf:
+                raise ValueError("Canvas dimensions exceed the supported range.")
+            run_picker(args.image, args.renderer or "auto", args.precompute, canvas=canvas, plan=args.plan)
             return
         labs, weights, coverage = image_colors(args.image)
         usage, matches = fit_palette(labs, weights)

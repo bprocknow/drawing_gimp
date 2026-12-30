@@ -46,8 +46,8 @@ class PlanTests(unittest.TestCase):
                                  "--canvas", "24x18", "--unit", "in", "--style", "thin"]),
               patch("paintlist.picker.run_picker") as run):
             main()
-            self.assertEqual(run.call_args.kwargs["plan"], Canvas((24, 18), "in", "thin"))
-        for args in [["--plan"], ["--tui", "--canvas", "2x2"], ["--tui", "--plan", "--canvas", "0x1"],
+            self.assertEqual(run.call_args.kwargs, {"canvas": Canvas((24, 18), "in", "thin"), "plan": True})
+        for args in [["--plan"], ["--tui", "--canvas", "0x1"], ["--tui", "--plan", "--canvas", "0x1"],
                      ["--tui", "--plan", "--colors-only"]]:
             with (patch("sys.argv", ["paintlist", "image.png", *args]),
                   redirect_stderr(io.StringIO()), self.assertRaises(SystemExit)):
@@ -59,9 +59,14 @@ class PlanTests(unittest.TestCase):
             with (patch("sys.argv", args + units + ["--grid", "0.5x1"]),
                   patch("paintlist.picker.run_picker") as run):
                 main()
-                self.assertEqual(run.call_args.kwargs["plan"], Canvas((24, 18), expected, grid=(.5, 1)))
+                self.assertEqual(run.call_args.kwargs["canvas"], Canvas((24, 18), expected, grid=(.5, 1)))
+        with (patch("sys.argv", [a for a in args if a != "--plan"] + ["--grid", "1x1"]),
+              patch("paintlist.picker.run_picker") as run):
+            main()
+            self.assertEqual(run.call_args.kwargs, {"canvas": Canvas((24, 18), grid=(1, 1)), "plan": False})
         for argv in [args + ["--grid", value] for value in ("0x1", "1x-2", "1", "infx1")] + [
             ["paintlist", "image.png", "--tui", "--plan", "--grid", "1x1"],
+            ["paintlist", "image.png", "--tui", "--grid", "1x1"],
             ["paintlist", "image.png", "--canvas", "24x18", "--grid", "1x1"],
         ]:
             with (patch("sys.argv", argv), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit)):
@@ -239,6 +244,9 @@ class GuideTests(unittest.IsolatedAsyncioTestCase):
                 controls["Highlight"].invoke()
                 await pilot.pause()
                 self.assertEqual(sidebar.labels["message"]["text"], "Highlight off")
+                controls["Where used"].invoke()
+                await pilot.pause()
+                self.assertIn("Where C00", sidebar.info.get("1.0", "end"))
                 await pilot.press("l")
                 self.assertIn("All shades", sidebar.info.get("1.0", "end"))
                 app.query_one(Preview).close_window()
@@ -264,7 +272,7 @@ class GuideTests(unittest.IsolatedAsyncioTestCase):
             await pilot.click(Preview, offset=(60, 27))
             await pilot.press("z")
             await app.workers.wait_for_complete()
-            self.assertEqual(label.content, "X 28.10   Y 17.00 cm")
+            self.assertEqual(label.content, "X 28.10   Y 17.40 cm")
             await pilot.hover("#view")
             self.assertEqual(label.content, "X —   Y — cm")
 

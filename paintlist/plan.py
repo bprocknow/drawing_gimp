@@ -7,11 +7,12 @@ from pathlib import Path
 import tempfile
 
 import numpy as np
-from skimage.color import lab2rgb
 
 from .analysis import fit_palette, summarize, volume
 from .colors import family
+from .mapping import ColorIndex
 from .recipe import Recipe, RecipeFitter
+from .shades import find_shades
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,15 @@ class Canvas:
     def total(self, coverage):
         # Without dimensions use 100 relative parts for the whole painting.
         return volume(*self.size, self.unit, self.style, coverage) if self.size else 100.
+
+    def spacing(self, pixels):
+        """Grid spacing in source pixels."""
+        if self.grid:
+            return tuple(step / length * count for step, length, count in zip(self.grid, self.size, pixels))
+
+    def position(self, point, pixels):
+        x, y = (value / count * length for value, count, length in zip(point, pixels, self.size))
+        return f"X {x:.2f}   Y {y:.2f} {self.unit}"
 
     def amount(self, value):
         unit = "mL" if self.size else "parts"
@@ -69,30 +79,23 @@ class Shades:
     identity: str
 
 
-def analyze(image, canvas, fitter=None):
-    labels = np.empty((image.height, image.width), dtype=np.int16)
-    labs, weights, coverage = summarize(image, labels=labels)
+def analyze(image, canvas, fitter=None, index=None):
+    index = index or ColorIndex.build(image)
+    if not index.visible:
+        raise ValueError("The PNG is fully transparent.")
     if fitter is None:
+        labs, weights, _ = summarize(image)
         usage, _ = fit_palette(labs, weights)
         fitter = RecipeFitter(usage)
-    # summarize returns occupied cells in ascending ID order. Keep that
-    # tie-break and map the transparent sentinel to zero.
-    counts = np.bincount(labels.ravel() + 1)
-    occupied = np.flatnonzero(counts[1:])
-    order = np.argsort(-weights, kind="stable")
-    lookup = np.zeros(len(counts), dtype=np.int16)
-    lookup[occupied[order] + 1] = np.arange(1, len(order) + 1)
-    for y in range(0, image.height, 128):
-        tile = labels[y:y + 128]
-        tile[:] = lookup[tile + 1]
-    targets = [tuple(map(int, row)) for row in np.rint(lab2rgb(labs[order]) * 255)]
+    targets, counts, numbers = find_shades(index)
     size_cm = tuple(round(x * (2.54 if canvas.unit == "in" else 1), 10)
                     for x in canvas.size) if canvas.size else None
-    digest = hashlib.sha256(repr((1, image.size, size_cm, canvas.style)).encode())
+    # Saved progress refers to step numbers, so it only fits these exact shades.
+    digest = hashlib.sha256(repr((2, image.size, size_cm, canvas.style, targets)).encode())
     for y in range(0, image.height, 128):
         digest.update(image.crop((0, y, image.width, min(image.height, y + 128))).tobytes())
-    return Shades(labels, counts[occupied[order] + 1], targets, fitter,
-                  canvas.total(coverage), digest.hexdigest())
+    return Shades(numbers[index.ids], counts, targets, fitter,
+                  canvas.total(index.visible / index.ids.size), digest.hexdigest())
 
 
 def plan_steps(shades, recipes):

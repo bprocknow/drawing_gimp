@@ -25,13 +25,14 @@ def open_preview(preview):
     return DesktopPreview(preview, root)
 
 
-class GuideSidebar:
+class Sidebar:
     """Keep canvas coordinates and controls in view while the recipe scrolls."""
 
     def __init__(self, root, app):
         import tkinter as tk
         from tkinter import font, ttk
 
+        self.app = app
         background, foreground, accent = "#19212b", "#edf2f7", "#6bd1ff"
         self.bold = font.Font(root=root, font="TkDefaultFont")
         self.bold.configure(weight="bold")
@@ -45,7 +46,7 @@ class GuideSidebar:
         panel.rowconfigure(3, weight=1)
         self.labels = {}
         fields = ((0, "coordinates", accent), (1, "view", "#b5c4d5"), (2, "warning", "#ffcf75"),
-                  (4, "message", "#ffcf75"), (5, "status", "#b5c4d5"))
+                  (4, "message", "#ffcf75"), (5, "hint", "#ffcf75"), (6, "status", "#b5c4d5"))
         for row, name, color in fields:
             label = tk.Label(panel, anchor="w", justify="left", bg=background, fg=color,
                              font=self.large if name == "coordinates" else "TkDefaultFont",
@@ -70,26 +71,21 @@ class GuideSidebar:
         self.info.tag_configure("bold green", font=self.bold, foreground="#7edca5")
 
         actions = tk.Frame(panel, bg=background)
-        actions.grid(row=6, column=0, sticky="ew", padx=10, pady=10)
-        rows = (
-            (("Zoom out", "x"), ("Fit", "0"), ("Zoom in", "z"), ("1:1", "v")),
-            (("Highlight", "space"), ("Shades", "l"), ("Stock", "i"), ("Undo", "u")),
-            (("Previous", "p"), ("Done", "enter"), ("Next", "n")),
-        )
-        for items in rows:
+        actions.grid(row=7, column=0, sticky="ew", padx=10, pady=10)
+        for items in app.BUTTONS:
             bar = tk.Frame(actions, bg=background)
             bar.pack(fill="x")
             for col, (title, key) in enumerate(items):
                 bar.columnconfigure(col, weight=1, uniform="button")
                 button = tk.Button(bar, text=title, takefocus=False, relief="flat", bd=0,
                                    highlightthickness=0, cursor="hand2", padx=0,
-                                   bg="#176286" if key == "enter" else "#304053", fg=foreground,
+                                   bg="#176286" if key in ("enter", "w") else "#304053", fg=foreground,
                                    activebackground="#46627c", activeforeground=foreground, pady=6,
                                    command=lambda key=key: app.post_message(events.Key(key, None)))
                 button.grid(row=0, column=col, sticky="ew", padx=2, pady=2)
 
     def update(self, name, content):
-        if name != "info":
+        if name in self.labels:
             label = self.labels[name]
             label.configure(text=content)
             if content and not label.winfo_manager():
@@ -98,8 +94,8 @@ class GuideSidebar:
                 label.grid_remove()
             return
 
-        # Reuse the guide's formatted recipe, including its color swatches.
-        text = Text.from_markup(content)
+        # Reuse the formatted recipe from the terminal, including its color swatches.
+        text = Text.from_markup(self.app.sidebar_text())
         self.info.configure(state="normal")
         self.info.delete("1.0", "end")
         self.info.insert("1.0", text.plain)
@@ -118,11 +114,9 @@ class DesktopPreview:
         self.preview = preview
         self.root = root
         self.photo = None
-        width = root.winfo_screenwidth() * 2 // 3
-        if preview.guide:
-            self.sidebar = GuideSidebar(root, preview.app)
-            width = min(width, root.winfo_screenwidth() - self.sidebar.width - 40)
-            root.minsize(self.sidebar.width + 160, 320)
+        self.sidebar = Sidebar(root, preview.app)
+        width = min(root.winfo_screenwidth() * 2 // 3, root.winfo_screenwidth() - self.sidebar.width - 40)
+        root.minsize(self.sidebar.width + 160, 320)
         self.size = width, root.winfo_screenheight() * 3 // 4
         root.title("Paintlist")
         self.canvas = tk.Canvas(root, background="black", highlightthickness=0,

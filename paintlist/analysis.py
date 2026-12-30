@@ -42,8 +42,7 @@ def image_colors(path):
     return summarize(load_image(path))
 
 
-def summarize(rgba, *, labels=None):
-    """Optionally fill a signed image-sized array with Lab cell IDs (-1 for transparent)."""
+def summarize(rgba):
     # 12-unit Lab cells; accumulate actual centroids rather than bin centers.
     counts = np.zeros(10 * 24 * 24)
     sums = np.zeros((len(counts), 3))
@@ -51,9 +50,6 @@ def summarize(rgba, *, labels=None):
         tile = rgba.crop((0, y, rgba.width, min(y + 64, rgba.height)))
         pixels = np.asarray(tile).reshape(-1, 4)
         visible = pixels[:, 3] > 0
-        if labels is not None:
-            region = labels[y:y + tile.height].reshape(-1)
-            region.fill(-1)
         pixels = pixels[visible] / 255
         if not len(pixels):
             continue
@@ -61,8 +57,6 @@ def summarize(rgba, *, labels=None):
         labs = rgb2lab(pixels[:, :3] * alpha + (1 - alpha))
         cells = np.floor((labs + [0, 132, 132]) / 12).astype(int)
         keys = np.ravel_multi_index(cells.T, (10, 24, 24))
-        if labels is not None:
-            region[visible] = keys
         counts += np.bincount(keys, minlength=len(counts))
         for channel in range(3):
             sums[:, channel] += np.bincount(keys, weights=labs[:, channel], minlength=len(counts))

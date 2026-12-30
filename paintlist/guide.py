@@ -2,17 +2,21 @@
 import asyncio
 
 import numpy as np
+from skimage.color import deltaE_ciede2000, rgb2lab
 from textual import work
 from textual.binding import Binding
 from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Static
 
-from .cache import RecipeCache
+from .cache import RecipeCache, cache_root
 from .catalog import PAINTS
-from .mapping import ColorIndex
-from .picker import ImageApp
-from .plan import Canvas, Progress, additions, analyze, plan_steps, state_path
+from .mapping import ColorIndex, prepare
+from .picker import Field, ImageApp
+from .places import find_places
+from .plan import Progress, additions, analyze, plan_steps, state_path
 from .preview import Preview
+from .recipe import RecipeFitter
+from .sampling import sample
 
 
 def chip(rgb):
@@ -24,20 +28,9 @@ def percent(value):
     return f"{value * 100:.4f}".rstrip("0").rstrip(".") + "%"
 
 
-class GuideField(Static):
-    """Send the same guide updates to the terminal and the optional desktop sidebar."""
-
-    def update(self, content="", **kwargs):
-        super().update(content, **kwargs)
-        window = self.app.preview.window
-        if window:
-            window.sidebar.update(self.id, content)
-
-
 class Guide(ImageApp):
     CSS = ImageApp.CSS + """
     VerticalScroll { min-width: 39; }
-    #coordinates { dock: top; height: 1; color: #40beff; }
     #warning { color: $warning; }
     #message { color: $warning; height: auto; }
     """
@@ -46,66 +39,85 @@ class Guide(ImageApp):
         ("enter", "guide('done')"), ("u,U", "guide('undo')"),
         ("b,B", "guide('base')"), ("l,L", "guide('list')"), ("i,I", "guide('inventory')"),
         ("space", "guide('highlight')"), ("c,C", "guide('completed')"),
-        ("g,G", "guide('jump')"), ("escape", "guide('cancel')"),
+        ("w,W", "guide('where')"), ("g,G", "guide('jump')"), ("escape", "guide('cancel')"),
         ("pageup", "page(-1)"), ("pagedown", "page(1)"),
     )]
 
-    def __init__(self, *args, canvas=Canvas(), **kwargs):
+    BUTTONS = (
+        ImageApp.VIEW_BUTTONS,
+        (("Where used", "w"), ("Highlight", "space")),
+        (("Shades", "l"), ("Stock", "i"), ("Undo", "u")),
+        (("Previous", "p"), ("Done", "enter"), ("Next", "n")),
+    )
+
+    def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.canvas = canvas
-        if canvas.grid:
-            self.grid_spacing = tuple(step / length * pixels for step, length, pixels
-                                      in zip(canvas.grid, canvas.size, self.image.size))
         self.steps = {}
         self.progress = Progress()
         self.overlay = None
         self.layer = "shade"
         self.panel = "step"
+        self.where = None
         self.jump = None
         self.base = False
 
     def compose(self):
-        self.preview = Preview(guide=True, on_position=self.show_position if self.canvas.size else None)
+        self.preview = Preview(on_position=self.show_position if self.canvas.size else None)
         with Horizontal():
             yield self.preview
             with VerticalScroll(can_focus=False):
                 if self.canvas.size:
-                    yield GuideField(self.position_text(None), id="coordinates", markup=False)
-                yield GuideField(id="view")
-                yield GuideField(id="status")
-                yield GuideField(id="warning", markup=False)
-                yield GuideField(id="info")
-        yield GuideField(id="message", markup=False)
-        yield Static("P/N back/next   Enter done   U undo   G go to   B base/mix   L list   I stock\n"
+                    yield Field(self.position_text(None), id="coordinates", markup=False)
+                yield Field(id="view")
+                yield Field(id="status")
+                yield Field(id="warning", markup=False)
+                yield Field(id="info")
+        yield Field(id="message", markup=False)
+        yield Static("Click a color, then W to see where it is used\n"
+                     "P/N back/next   Enter done   U undo   G go to   B base/mix   L list   I stock\n"
                      "Space mark   C completed   PgUp/Dn scroll   Z/X zoom   0 fit   R redraw   Q quit",
                      markup=False, id="help")
 
-    def position_text(self, point):
-        if point is None:
-            return f"X —   Y — {self.canvas.unit}"
-        x, y = point
-        width, height = self.canvas.size
-        return f"X {x / self.image.width * width:.2f}   Y {y / self.image.height * height:.2f} {self.canvas.unit}"
-
-    def show_position(self, point):
-        text = self.position_text(point)
-        label = self.query_one("#coordinates")
-        if label.content != text:
-            label.update(text, layout=False)
-        return text
+    def sidebar_text(self):
+        return self.query_one("#info").content
 
     def select(self, x, y, side):
         self.x = max(0, min(x, self.image.width - 1))
         self.y = max(0, min(y, self.image.height - 1))
         self.query_one(Preview).request_update()
+        if not self.steps:
+            return
+        number = int(self.labels[self.y, self.x])
+        if self.panel == "where":
+            if number and number != self.where:
+                self.show_where(number)
+            else:
+                self.query_one("#info").update(self.panel_text())
+        elif self.panel == "step" and self.jump is None:
+            self.query_one("#message").update(
+                f"{self.steps[number].label} {self.steps[number].name} here. W shows where it is used."
+                if number else "This pixel is transparent.")
+
+    def show_where(self, number):
+        self.where = number
+        self.panel = "where"
+        self.layer = "shade"
+        self.places = []
+        self.place = self.visited = None
+        self.display_step()
 
     @work(group="startup")
     async def initialize(self):
         status = self.query_one("#status")
         self.query_one("#warning").display = False
         status.update("Finding shades and base paints…")
-        shades = await asyncio.to_thread(analyze, self.image, self.canvas, self.fitter)
-        self.fitter = shades.fitter
+        if self.fitter is None:
+            root = self.cache_path.parent if self.cache_path else cache_root()
+            self.color_index, usage = await asyncio.to_thread(prepare, self.image, root / "images")
+            self.fitter = await asyncio.to_thread(RecipeFitter, usage)
+        else:
+            self.color_index = await asyncio.to_thread(ColorIndex.build, self.image)
+        shades = await asyncio.to_thread(analyze, self.image, self.canvas, self.fitter, self.color_index)
         self.labels = shades.labels
         self.painted_pixels = int(shades.counts.sum())
         self.cache = await self.database(RecipeCache, self.fitter.palette, self.cache_path)
@@ -132,7 +144,6 @@ class Guide(ImageApp):
         self.base = self.progress.current in self.progress.base
         self.display_step()
         if self.pool:
-            self.color_index = await asyncio.to_thread(ColorIndex.build, self.image)
             self.warm_cache()
 
     @property
@@ -146,11 +157,7 @@ class Guide(ImageApp):
         area = sum(self.steps[i].pixels for i in done) / self.painted_pixels
         lines = []
         if self.canvas.size:
-            w, h = self.canvas.size
-            lines.append(f"{w:g} × {h:g} {self.canvas.unit} · {self.canvas.style}")
-            if self.canvas.grid:
-                dx, dy = self.canvas.grid
-                lines.append(f"Grid {dx:g} × {dy:g} {self.canvas.unit}")
+            lines += [self.canvas_text(), self.canvas.style.capitalize() + " layer"]
         else:
             lines.append("Whole painting = 100 parts")
         lines += [f"Step {step.number}/{len(self.steps)} · {len(done)} done · {area:.2%}",
@@ -181,9 +188,24 @@ class Guide(ImageApp):
             lines.insert(0, "[bold green]Painting complete[/]")
         return "\n".join(lines)
 
+    def where_text(self):
+        step = self.steps[self.where]
+        lines = [f"[bold]Where {step.label} · {step.name} is used[/]",
+                 f"{chip(step.rgb)}  {step.pixels:,} px · {percent(step.pixels / self.painted_pixels)}"]
+        rgb, painted = sample(self.image, self.x, self.y, 1)
+        if painted:
+            pixel, shade = rgb2lab(np.array([rgb, step.rgb]) / 255)
+            lines.append(f"This pixel {chip(rgb)}  ΔE00 {deltaE_ciede2000(pixel, shade):.1f}")
+        state = "already painted" if step.number in self.progress.done else "not painted yet"
+        lines += [f"Step {step.number}, {state}. Enter opens it.", ""]
+        lines.append(self.places_text() if self.places else "Finding places…")
+        return "\n".join(lines)
+
     def panel_text(self):
         if self.panel == "step":
             return self.step_text()
+        if self.panel == "where":
+            return self.where_text()
         if self.panel == "list":
             lines = ["[bold]All shades · G to jump[/]"]
             for i, s in self.steps.items():
@@ -206,7 +228,9 @@ class Guide(ImageApp):
         self.query_one("#info").update(self.panel_text())
         self.query_one(VerticalScroll).scroll_home(animate=False)
         message = {"shade": "", "off": "Highlight off", "completed": "Gold shows completed areas"}[self.layer]
-        if self.panel != "step":
+        if self.panel == "where" and self.layer == "shade":
+            message = "Gold shows this color. Click another, or Esc returns to the recipe"
+        elif self.panel != "step":
             message = "Esc returns to the recipe"
         self.query_one("#message").update(message)
         self.update_layer()
@@ -214,14 +238,18 @@ class Guide(ImageApp):
     @work(group="overlay", exclusive=True)
     async def update_layer(self):
         mask = None
+        where = self.where if self.panel == "where" else None
         if self.layer == "shade":
-            mask = await asyncio.to_thread(np.equal, self.labels, self.progress.current)
+            mask = await asyncio.to_thread(np.equal, self.labels, where or self.progress.current)
         elif self.layer == "completed":
             selected = np.zeros(len(self.steps) + 1, dtype=bool)
             selected[list(self.progress.done)] = True
             mask = await asyncio.to_thread(selected.__getitem__, self.labels)
         self.overlay = mask
         self.query_one(Preview).request_update()
+        if where and mask is not None and not self.places:
+            self.places = await asyncio.to_thread(find_places, mask, self.grid_spacing)
+            self.query_one("#info").update(self.panel_text())
 
     def action_page(self, direction):
         scroll = self.query_one(VerticalScroll)
@@ -270,6 +298,20 @@ class Guide(ImageApp):
             self.jump = ""
             self.jump_digit("")
             return
+        elif command == "where":
+            if self.panel != "where":
+                number = int(self.labels[self.y, self.x])
+                if number:
+                    self.show_where(number)
+                else:
+                    message.update("Select a painted pixel first.")
+                return
+            self.panel = "step"
+        elif self.panel == "where" and command in ("next", "previous"):
+            self.visit(1 if command == "next" else -1)
+            return
+        elif self.panel == "where" and command == "done":
+            number = self.where
         elif command in ("list", "inventory"):
             self.panel = "step" if self.panel == command else command
         elif command in ("highlight", "completed"):

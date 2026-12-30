@@ -137,9 +137,8 @@ class Preview(Widget):
     displayed_mask = None
     rendering = False
 
-    def __init__(self, *, guide=False, on_position=None):
+    def __init__(self, *, on_position=None):
         super().__init__()
-        self.guide = guide
         self.on_position = on_position
         self.pointer = None
 

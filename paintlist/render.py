@@ -7,14 +7,25 @@ from PIL import Image, ImageDraw
 
 
 def project(mask, size):
-    """Keep even isolated matches visible when zoomed out."""
+    """Return highlight opacity: strong where matches fill a pixel, faint where they are sparse.
+
+    Even isolated matches stay visible when zoomed out.
+    """
     h, w = mask.shape
     width, height = size
+    covered = None
+    if width < w or height < h:
+        covered = np.asarray(Image.fromarray(mask.astype("uint8") * 255).resize(size, Image.Resampling.BOX))
     if width < w:
         mask = np.logical_or.reduceat(mask, (np.arange(width) * w + width - 1) // width, axis=1)
     if height < h:
         mask = np.logical_or.reduceat(mask, (np.arange(height) * h + height - 1) // height, axis=0)
-    return Image.fromarray(mask).resize(size, Image.Resampling.NEAREST)
+    hits = Image.fromarray(mask.astype("uint8") * 255).resize(size, Image.Resampling.NEAREST)
+    if covered is None:
+        return hits
+    # Few levels keep highlighted views within a 256-color Sixel palette.
+    levels = np.select([covered >= 128, covered >= 38], [255, 150], 75).astype("uint8")
+    return Image.fromarray(np.where(np.asarray(hits), levels, 0).astype("uint8"))
 
 
 def grid_lines(start, span, pixels, spacing):
@@ -63,7 +74,7 @@ class Frames:
         x, y, w, h = box
         if mask is not None:
             hits = project(mask[y:y+h, x:x+w], size)
-            frame = frame.convert("L").point(lambda v: v * .25).convert("RGB")
+            frame = frame.convert("L").point(lambda v: v // 8 * 2).convert("RGB")
             frame.paste((255, 210, 32), (0, 0, *size), hits)
         if self.grid_spacing:
             if mask is None:

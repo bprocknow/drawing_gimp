@@ -7,26 +7,42 @@ python -m venv venv
 ./venv/bin/pip install .
 ./venv/bin/paintlist chicago_monet/image_v1.png --tui
 ./venv/bin/paintlist chicago_monet/image_v1.png --tui --plan --canvas 24x18 --unit in
+./venv/bin/paintlist --canvas 24x18 --unit inch --grid 1x1 --tui chicago_monet/image_v2.png
 ./venv/bin/paintlist --canvas 24x18 --unit inch --grid 1x1 --tui --plan chicago_monet/image_v2.png
 ./venv/bin/paintlist chicago_monet/image_v1.png --canvas 20x14 --unit in --style standard
 ./venv/bin/paintlist catalog
 ```
 
-## Painting one numbered shade at a time
+## Canvas size and grid
 
-Run `--tui --plan` with a PNG. Add `--canvas 24x18 --unit in` for milliliters or omit the canvas to work in 100 relative parts for the whole painting. The default `--style standard` uses a 0.2 mm layer and includes 20% for handling. Use `thin` or `thick` to change the layer estimate.
+`--canvas` and `--grid` work with `--tui`, both with and without `--plan`.
 
 Add `--grid WIDTHxHEIGHT` to draw a grid over the preview. Spacing uses the same units as `--canvas` (inches by default, `--unit inch` or `--unit in`, or centimeters with `--unit cm`). On a 24 × 18 inch canvas, `--grid 1x1` gives 24 columns and 18 rows. Use `--grid 0.5x1` for half-inch widths and one-inch heights. Lines stay anchored to the top-left of the image as you zoom and pan. Zoom in if lines are too close together to display.
 
 With `--canvas`, hover over the image to see the pointer position at the top of the sidebar. For example, `X 6.25   Y 3.50 in` means 6.25 inches from the left and 3.50 inches down from the top of the full canvas. The readout works with or without a grid. The desktop preview uses the mouse position on the high-resolution image. The terminal uses the center of the character cell, so zoom in for finer measurements.
 
-The guide sorts the existing Lab shade groups by area, largest first. Each painted pixel belongs to exactly one numbered shade, including small details. Gold marks show everywhere to apply the current shade. Zoom in to see individual spots. Press Space to compare with the original.
+## Finding where a color is used
+
+Click a color and press `w`, or use **Where used** in the desktop window. Gold marks show everywhere that color appears. The sidebar lists the places, those with the most of the color first, with canvas coordinates and grid squares when you supply them. Press `n` and `p` to move the cursor through the places. Press `w` or Esc to finish.
+
+Each place is one grid square, or about a twelfth of the longer side without a grid. The cursor lands on a matching pixel near the middle of the matches in that square.
+
+- In the picker, a place contains pixels within the tolerance of the selected color (ΔE00 ≤ 2 at first). Change it with `[` and `]`. The color stays pinned while you visit places.
+- In `--plan` mode, places show the numbered shade that covers the selected pixel. Click another color to switch, or press Enter to open that shade’s step.
+
+Marks are brightest where the color fills an area and dimmer where it covers only part of it. Zoom in to see the exact pixels.
+
+## Painting one numbered shade at a time
+
+Run `--tui --plan` with a PNG. Add `--canvas 24x18 --unit in` for milliliters or omit the canvas to work in 100 relative parts for the whole painting. The default `--style standard` uses a 0.2 mm layer and includes 20% for handling. Use `thin` or `thick` to change the layer estimate.
+
+The guide groups similar colors into shades and sorts them by area, largest first. Each painted pixel belongs to exactly one numbered shade, normally the one closest to it by ΔE00. On the Chicago PNGs, 95% of pixels are within ΔE00 4.5 of their shade. Shades covering less than 0.02% of the painting join a similar shade, unless they are distinct accents. To trade accuracy against the number of steps, change `REACH` in `paintlist/shades.py`. Gold marks show everywhere to apply the current shade. Zoom in to see individual spots. Press Space to compare with the original.
 
 1. **Prepare** the whole batch using the listed ingredients. Each percentage is a share of this batch. Small amounts may round to less than 0.01 mL, so use the percentages for proportions.
 2. **Save** the indicated reserve in a container marked with the color ID, such as `C001`. The arrows show how much goes to each later shade. The guide calculates reserves backward through the full sequence before displaying the first recipe.
 3. **Paint now** with the rest. Press Enter when finished. Later recipes refer to stored containers by ID. A recipe uses one earlier mix when it can supply at least 10% of the batch while preserving the modeled tube proportions.
 
-For example, the Chicago PNG on a 24 × 18 inch canvas at standard thickness has 157 steps. Prepare about 6.25 mL of C001, set aside 1.83 mL for C006 and paint with 4.42 mL. The painting takes about 66.9 mL in total. Adding all the “Prepare” amounts would count reused paint more than once.
+For example, `image_v1.png` on a 24 × 18 inch canvas at standard thickness has 131 steps. Prepare about 3.69 mL of C001, set aside 1.87 mL for C007 and C020, and paint with 1.81 mL. The painting takes about 66.9 mL in total. Adding all the “Prepare” amounts would count reused paint more than once.
 
 | Key | Action |
 | --- | --- |
@@ -36,6 +52,7 @@ For example, the Chicago PNG on a 24 × 18 inch canvas at standard thickness has
 | `g` | Type a step number and press Enter to jump |
 | `l` / `i` | View the shade list or estimated stored mixes and their upcoming uses |
 | Esc | Close a list or cancel a jump |
+| `w` | Show where the color under the cursor is used. `p` / `n` then visit the places |
 | `b` | Switch between using a stored mix and mixing entirely from tubes |
 | Space / `c` | Toggle highlighting or show completed areas |
 | Click / arrows | Choose where to zoom or move the cursor |
@@ -45,7 +62,7 @@ For example, the Chicago PNG on a 24 × 18 inch canvas at standard thickness has
 
 If a stored color is unavailable, press `b` before completing the step. The planned batch sizes stay fixed and the inventory leaves the unused reserve in stock. Inventory estimates assume the planned amounts and cannot account for spills or drying. To change a completed step's recorded recipe, reopen it first.
 
-Progress saves automatically under `$XDG_STATE_HOME/paintlist/plans` (default `~/.local/state/paintlist/plans`). Reopen the same PNG with the same canvas size and style to resume. The plan uses decoded image content, so moving the file preserves progress. Recipe caches can be cleared separately.
+Progress saves automatically under `$XDG_STATE_HOME/paintlist/plans` (default `~/.local/state/paintlist/plans`). Reopen the same PNG with the same canvas size and style to resume. Progress belongs to one exact set of shades, so a version that groups colors differently starts a new plan. The plan uses decoded image content, so moving the file preserves progress. Recipe caches can be cleared separately.
 
 ## Painting with the interactive picker
 
@@ -58,6 +75,8 @@ Click the PNG or use the arrow keys to select a source pixel. Press `h` to pin t
 | `z` / `x` | Zoom in or out |
 | `v` | View the selection at 1:1 source pixel scale |
 | `0` | Fit the entire image |
+| `w` | Pin the current color and list where it is used |
+| `n` / `p` | Visit the next or previous place |
 | `h` | Pin the current PNG sample or replace the previous pin |
 | `[` / `]` | Narrow or widen the tolerance by one ΔE00 unit |
 | `e` | Toggle exact RGB matching |
@@ -69,15 +88,15 @@ Click the PNG or use the arrow keys to select a source pixel. Press `h` to pin t
 
 Space maps only the current sample. Selecting a different color clears this map. Press Space again to map the new color. To keep a color mapped while inspecting other pixels, use `h`. Space on a different sample replaces the held color. Esc always clears the map and the pin without changing your selection, sample size or zoom.
 
-Letter shortcuts work in either case. If there is no active map, `e`, `m`, `[` and `]` start a map of the current painted sample. Only `h` keeps it pinned when you select a different color. If no pixels match, the picture stays visible and the sidebar suggests increasing the tolerance.
+Letter shortcuts work in either case. If there is no active map, `e`, `m`, `[` and `]` start a map of the current painted sample. Only `h` and `w` keep it pinned when you select a different color. If no pixels match, the picture stays visible and the sidebar suggests increasing the tolerance.
 
-The initial tolerance is ΔE00 ≤ 2. Start there and widen it until the highlighted areas include the shades you would paint together. The map compares individual source pixels with the pinned reference, even when you sampled a square. A square average can have zero exact matches. Zoomed-out marks can represent a single matching pixel, so zoom in to see their actual extent. Coverage is always calculated at the original resolution.
+The initial tolerance is ΔE00 ≤ 2. Start there and widen it until the highlighted areas include the shades you would paint together. The map compares individual source pixels with the pinned reference, even when you sampled a square. A square average can have zero exact matches. A dim zoomed-out mark can represent a single matching pixel, so zoom in to see its actual extent. Coverage is always calculated at the original resolution.
 
 **Image resolution.** The picker detects Kitty or Sixel graphics both locally and over SSH. The sidebar identifies the active renderer. The picker opens with the entire PNG fitted to the preview. Select an area and press `z` to zoom in around it. Press `x` to zoom out or `0` to fit the full picture again.
 
 On a local desktop where the terminal cannot show graphics, the picker and painting guide automatically open a resizable **Desktop** preview using Python's Tkinter. Its title shows the rendered pixel dimensions. The terminal shows a thumbnail of the same crop. Click in either view to select a point, use the same keyboard shortcuts in either window, or press `v` for one source pixel per desktop pixel. Closing the preview keeps the terminal session running. Use `--renderer compact` to stay in text mode from the start.
 
-In `--plan` mode the desktop window has its own sidebar beside the image. Canvas coordinates stay visible above the scrollable recipe, shade list or inventory. Use the buttons below the recipe to zoom, toggle highlighting, navigate steps or mark a step done. Both windows share the same progress.
+The desktop window has its own sidebar beside the image. Canvas coordinates stay visible above the scrollable recipe. Use the buttons below it to zoom and to show where the selected color is used. In `--plan` mode they also toggle highlighting, navigate steps and mark a step done. Both windows share the same state. If no desktop window opens, check that Python has Tkinter (`python3-tkinter` on Fedora).
 
 In **Sixel** mode, gold arrows above the picture and along its left edge mark the sampled columns and rows. Follow them to their intersection. The guides move independently of the image so changing the sample size does not overwrite terminal graphics. Press `r` to restore the picture if your terminal clears it.
 

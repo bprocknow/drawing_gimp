@@ -17,6 +17,8 @@ from .mapping import ColorIndex, prepare
 from .analysis import load_image
 from .cache import RecipeCache, cache_root
 from .catalog import PAINTS
+from .places import find_places
+from .plan import Canvas
 from .recipe import FitCancelled, RecipeFitter
 from .sampling import SquareSums, sample
 
@@ -26,8 +28,20 @@ def swatch(title, rgb):
     return f"{title}\n[on {value}]      [/] {value}  RGB {', '.join(map(str, rgb))}"
 
 
+class Field(Static):
+    """Send the same updates to the terminal and the optional desktop sidebar."""
+
+    def update(self, content="", **kwargs):
+        super().update(content, **kwargs)
+        window = self.app.preview.window
+        if window:
+            window.sidebar.update(self.id, content)
+
+
 class ImageApp(App):
-    grid_spacing = None
+    # Desktop buttons as rows of (title, key).
+    VIEW_BUTTONS = (("Zoom out", "x"), ("Fit", "0"), ("Zoom in", "z"), ("1:1", "v"))
+    BUTTONS = (VIEW_BUTTONS,)
 
     CSS = """
     Preview { width: 2fr; height: 1fr; }
@@ -38,6 +52,7 @@ class ImageApp(App):
     #guide-y { dock: left; width: 1; height: 1fr; }
     .marker { layer: cursor; position: absolute; width: 1; height: 1; color: white; background: black; }
     VerticalScroll { width: 1fr; min-width: 27; padding: 0 1; }
+    #coordinates { dock: top; height: 1; color: #40beff; }
     #help { height: auto; }
     """
     # Apply navigation, sample changes and map requests at the same point
@@ -49,9 +64,14 @@ class ImageApp(App):
         ("0", "reset_zoom"), ("v,V", "native"), ("r,R", "redraw"),
     )]
 
-    def __init__(self, image, fitter=None, cache_path=None, *, low_bandwidth=False, precompute=False):
+    def __init__(self, image, fitter=None, cache_path=None, *, canvas=Canvas(), low_bandwidth=False,
+                 precompute=False):
         super().__init__()
         self.image = image
+        self.canvas = canvas
+        self.grid_spacing = canvas.spacing(image.size)
+        self.places = []
+        self.place = self.visited = None
         self.fitter = fitter
         self.x = self.y = 0
         self.side = self.zoom = 1
@@ -64,6 +84,56 @@ class ImageApp(App):
         self.cache = None
         self.io = ThreadPoolExecutor(max_workers=1)
         self.color_index = None
+
+    def sidebar_text(self):
+        """Markup for the scrolling part of the desktop sidebar."""
+        raise NotImplementedError
+
+    def position_text(self, point):
+        if point is None:
+            return f"X —   Y — {self.canvas.unit}"
+        return self.canvas.position(point, self.image.size)
+
+    def show_position(self, point):
+        text = self.position_text(point)
+        label = self.query_one("#coordinates")
+        if label.content != text:
+            label.update(text, layout=False)
+        return text
+
+    def canvas_text(self):
+        w, h = self.canvas.size
+        text = f"{w:g} × {h:g} {self.canvas.unit}"
+        if self.canvas.grid:
+            dx, dy = self.canvas.grid
+            text += f"\nGrid {dx:g} × {dy:g} {self.canvas.unit}"
+        return text
+
+    def places_text(self):
+        """List the places around the one being visited."""
+        count = len(self.places)
+        lines = [f"[bold]{count} place{'' if count == 1 else 's'}, most used first[/]"]
+        shown = 8
+        first = max(0, min((self.place or 0) - shown // 2, count - shown))
+        for i, place in enumerate(self.places[first:first + shown], first):
+            where = (self.canvas.position((place.x + .5, place.y + .5), self.image.size) if self.canvas.size
+                     else f"({place.x}, {place.y})")
+            if self.canvas.grid:
+                where += f" · col {place.column} row {place.row}"
+            share = f"{place.share:.1%}" if place.share >= .001 else "<0.1%"
+            lines.append(f"{'▶' if i == self.place else ' '} {i + 1}. {where} · {share}")
+        if count > shown:
+            lines.append(f"  … {count - shown} more")
+        lines.append("N next place   P previous")
+        return "\n".join(lines)
+
+    def visit(self, delta):
+        """Move the cursor to the next place, panning if it is out of view."""
+        if self.places:
+            self.place = 0 if self.place is None else (self.place + delta) % len(self.places)
+            place = self.places[self.place]
+            self.select(place.x - self.side // 2, place.y - self.side // 2, self.side)
+            self.visited = self.x, self.y
 
     def on_terminal_supports_synchronized_output(self, message):
         # In tmux, ending a synchronized text update repaints the entire pane,
@@ -145,7 +215,14 @@ class Picker(ImageApp):
         ("escape", "clear_pin"), ("space", "toggle_map"),
         ("left_square_bracket", "adjust(-1)"), ("right_square_bracket", "adjust(1)"),
         ("e,E", "exact"), ("m,M", "reference"),
+        ("w,W", "where"), ("n,N", "place(1)"), ("p,P", "place(-1)"),
     )]
+    BUTTONS = (
+        ImageApp.VIEW_BUTTONS,
+        (("Where used", "w"), ("Clear", "escape")),
+        (("Previous place", "p"), ("Next place", "n")),
+        (("Narrower", "left_square_bracket"), ("Exact", "e"), ("Wider", "right_square_bracket")),
+    )
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -158,23 +235,32 @@ class Picker(ImageApp):
         self.cancel_pin = Event()
         self.target = None
         self.keep_pin = False
+        self.locating = False
         self.sampling = False
-        self.map_when_sampled = False
+        self.after_sample = None
         self.cancel_fit = Event()
         self.square_sums = None
         self.index_requested = False
 
     def compose(self) -> ComposeResult:
+        self.preview = Preview(on_position=self.show_position if self.canvas.size else None)
         with Horizontal():
-            yield Preview()
+            yield self.preview
             with VerticalScroll(can_focus=False):
-                yield Static(id="view")
-                yield Static(id="status")
-                yield Static(id="hint")
-                yield Static(id="pinned")
-                yield Static(id="target")
-                yield Static(id="recipe")
+                if self.canvas.size:
+                    yield Field(self.position_text(None), id="coordinates", markup=False)
+                yield Field(id="view")
+                yield Field(id="status")
+                yield Field(id="hint")
+                yield Field(id="places")
+                yield Field(id="pinned")
+                yield Field(id="target")
+                yield Field(id="recipe")
         yield Static(self.help_text(), markup=False, id="help")
+
+    def sidebar_text(self):
+        fields = (self.query_one(f"#{name}").content for name in ("places", "pinned", "target", "recipe"))
+        return "\n".join(text for text in fields if text)
 
     def help_text(self):
         if self.pinned is None:
@@ -184,7 +270,8 @@ class Picker(ImageApp):
         else:
             mode = "Map ON    Space/Esc exit "
         return ("Click/arrows select   +/− sample   Z/X zoom   V 1:1   0 fit   R redraw   Q quit\n"
-                f"{mode}   H pin   [ ] tolerance   E exact   M PNG/mix")
+                f"{mode}   H pin   [ ] tolerance   E exact   M PNG/mix\n"
+                "W where is this color used?   N/P next/previous place   Esc clear")
 
     @work(group="startup")
     async def initialize(self):
@@ -209,7 +296,8 @@ class Picker(ImageApp):
 
     def select(self, x, y, side):
         self.query_one("#hint").update("")
-        self.sampling = self.map_when_sampled = False
+        self.sampling = False
+        self.after_sample = None
         self.side = max(1, min(side, *self.image.size))
         self.x = max(0, min(x, self.image.width - self.side))
         self.y = max(0, min(y, self.image.height - self.side))
@@ -242,13 +330,19 @@ class Picker(ImageApp):
         if self.is_running and (x, y, side) == (self.x, self.y, self.side):
             self.sampling = False
             self.set_target(*result)
-            if self.map_when_sampled:
+            if self.after_sample:
+                action, self.after_sample = self.after_sample, None
                 self.query_one("#hint").update("")
-                self.map_when_sampled = False
-                self.action_toggle_map()
+                action()
 
     def set_target(self, rgb, count):
-        info = f"Source {self.image.width}×{self.image.height}\n({self.x}, {self.y})   {self.side}×{self.side}\n{count} painted pixels\n\n"
+        info = f"Source {self.image.width}×{self.image.height}\n"
+        if self.canvas.size:
+            info += self.canvas_text() + "\n"
+        info += f"({self.x}, {self.y})   {self.side}×{self.side}\n"
+        if self.canvas.size:
+            info += self.position_text((self.x + self.side / 2, self.y + self.side / 2)) + "\n"
+        info += f"{count} painted pixels\n\n"
         self.query_one("#target", Static).update(info + (swatch("Target average", rgb) if count else "No painted pixels"))
         if rgb == self.target:
             return
@@ -351,8 +445,14 @@ class Picker(ImageApp):
         self.cancel_map.set()
         self.pinned = self.pin_recipe = self.distances = self.matches = None
         self.match_count = 0
-        self.keep_pin = False
-        self.map_when_sampled = False
+        self.keep_pin = self.locating = False
+        self.after_sample = None
+        self.clear_places()
+
+    def clear_places(self):
+        self.places = []
+        self.place = self.visited = None
+        self.query_one("#places").update("Finding where this color is used…" if self.locating else "")
 
     def action_clear_pin(self):
         self.reset_pin()
@@ -379,6 +479,7 @@ class Picker(ImageApp):
             self.refresh_mask()
 
     def refresh_mask(self):
+        self.clear_places()
         if self.distances is None:
             self.update_pin()
         else:
@@ -391,6 +492,41 @@ class Picker(ImageApp):
             self.matches, self.match_count = hits, count
             self.update_pin()
             self.query_one(Preview).request_update()
+            if self.locating:
+                places = await asyncio.to_thread(find_places, hits, self.grid_spacing)
+                if self.locating and hits is self.matches:
+                    self.places = places
+                    self.show_places()
+
+    def show_places(self):
+        # The pinned color below already reports when there are no matches.
+        self.query_one("#places").update(self.places_text() + "\n" if self.places else "")
+
+    def action_where(self):
+        if self.sampling:
+            self.queue_action(self.action_where, "Finding this color when sampled…")
+            return
+        # Visiting a place moves the cursor to a slightly different color.
+        # Pressing W there closes the search instead of starting another.
+        if self.locating and (self.target in (None, self.pinned) or self.visited == (self.x, self.y)):
+            self.action_clear_pin()
+        elif self.can_pin():
+            self.modeled = False
+            self.action_pin()
+            self.locating = True
+            self.clear_places()
+
+    def action_place(self, delta):
+        if self.places:
+            self.visit(delta)
+            self.show_places()
+        elif not self.locating:
+            self.query_one("#hint").update("Press W first to find where this color is used.")
+
+    def queue_action(self, action, hint):
+        """Wait for a large sample. Repeating the same key cancels."""
+        self.after_sample = None if self.after_sample == action else action
+        self.query_one("#hint").update(hint if self.after_sample else "")
 
     def update_pin(self):
         reference = "mix" if self.modeled else "PNG"
@@ -440,8 +576,7 @@ class Picker(ImageApp):
 
     def action_toggle_map(self):
         if self.sampling:
-            self.map_when_sampled = not self.map_when_sampled
-            self.query_one("#hint").update("Mapping when sampled…" if self.map_when_sampled else "")
+            self.queue_action(self.action_toggle_map, "Mapping when sampled…")
         elif self.pinned is not None and (self.target is None or self.pinned == self.target):
             self.action_clear_pin()
         else:
@@ -457,7 +592,7 @@ class Picker(ImageApp):
         self.select(self.x, self.y, self.side + delta)
 
 
-def run_picker(path, renderer="auto", precompute=False, *, plan=None):
+def run_picker(path, renderer="auto", precompute=False, *, canvas=Canvas(), plan=False):
     image = load_image(path)
     if not image.getchannel("A").getbbox():
         raise ValueError("The PNG is fully transparent.")
@@ -466,8 +601,7 @@ def run_picker(path, renderer="auto", precompute=False, *, plan=None):
         # Probe the client terminal before Textual takes over stdin, including over SSH.
         from textual_image.widget import get_cell_size
         get_cell_size()
-    if plan is not None:
-        from .guide import Guide
-        Guide(image, canvas=plan, low_bandwidth=compact, precompute=precompute).run()
-    else:
-        Picker(image, low_bandwidth=compact, precompute=precompute).run()
+    app = Picker
+    if plan:
+        from .guide import Guide as app
+    app(image, canvas=canvas, low_bandwidth=compact, precompute=precompute).run()

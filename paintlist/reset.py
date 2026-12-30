@@ -8,6 +8,7 @@ from skimage.color import lab2rgb
 
 from .analysis import summarize
 from .mapping import TRANSPARENT, ColorIndex
+from .shades import find_shades
 
 
 def reset_cache(image, root):
@@ -15,7 +16,8 @@ def reset_cache(image, root):
     index = ColorIndex.build(image)
     labs, _, _ = summarize(image)
     # Plans use average shades, which need not occur as exact pixels.
-    shades = np.rint(lab2rgb(labs) * 255).astype(int) @ [65536, 256, 1]
+    # Older versions averaged the bins from summarize.
+    shades = np.vstack([np.rint(lab2rgb(labs) * 255).astype(int), find_shades(index)[0]]) @ [65536, 256, 1]
     targets = np.union1d(index.keys[index.keys != TRANSPARENT], shades).tolist()
     recipes = _remove_recipes(root / "recipes.sqlite3", targets)
     analyses = 0
